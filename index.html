@@ -106,6 +106,41 @@ a.lk{color:var(--ac);text-decoration:none}a.lk:hover{text-decoration:underline}
 .evlog{margin-top:8px;padding-top:8px;border-top:1px dashed var(--bd);font-size:12px}
 .evlog div{margin-top:3px}
 .tp-row{display:grid;grid-template-columns:1fr 90px;gap:6px;align-items:end;margin-top:6px}
+ /* === توسيط نافذة .sheet ومنع قص النصوص والأزرار على التليفون فقط === */
+@media (max-width: 768px) {
+  .sheet {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 12px !important;
+    overflow-y: auto !important;
+    box-sizing: border-box !important;
+  }
+
+  .sheet > div,
+  .sheet > section,
+  .sheet > form,
+  .sheet > article {
+    width: 100% !important;
+    max-width: 440px !important;
+    max-height: calc(100dvh - 24px) !important;
+    margin: auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+    box-sizing: border-box !important;
+    border-radius: 16px !important;
+  }
+
+  .sheet button,
+  .sheet [role="button"] {
+    max-width: 100% !important;
+    flex-shrink: 0 !important;
+    white-space: normal !important;
+    word-break: break-word !important;
+  }
+}
+
 </style>
 </head>
 <body>
@@ -2307,6 +2342,63 @@ if (LIVE) {
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.__inst = e; });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 } else { applyTheme(); applyBg(); render(); }
+ /* === حفظ واستعادة موضع التمرير تلقائياً عند الدخول والرجوع === */
+(function () {
+  let savedWindowScrollY = 0;
+  const savedContainerScrolls = new WeakMap();
+
+  function captureScrollPositions() {
+    savedWindowScrollY = window.scrollY || document.documentElement.scrollTop || 0;
+    document.querySelectorAll('*').forEach((el) => {
+      if (el.scrollHeight > el.clientHeight && el.scrollTop > 0) {
+        savedContainerScrolls.set(el, el.scrollTop);
+      }
+    });
+  }
+
+  function restoreScrollPositions() {
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        if (savedWindowScrollY > 0) {
+          window.scrollTo({ top: savedWindowScrollY, behavior: 'instant' });
+        }
+        document.querySelectorAll('*').forEach((el) => {
+          if (savedContainerScrolls.has(el)) {
+            el.scrollTop = savedContainerScrolls.get(el);
+          }
+        });
+      }, 60);
+    });
+  }
+
+  // ربط مباشر مع زر الرجوع الخاص بالتطبيق (act.back)
+  if (typeof act !== 'undefined' && typeof act.back === 'function') {
+    const origBack = act.back;
+    act.back = function () {
+      const res = origBack.apply(this, arguments);
+      restoreScrollPositions();
+      return res;
+    };
+  }
+
+  document.addEventListener('click', (e) => {
+    const target = e.target;
+    if (!target) return;
+
+    const isBackOrClose = target.closest(
+      '[data-act="back"], [data-back], [data-close], .back-btn, .close-btn, .btn-back, .btn-cancel, [aria-label*="رجوع"], [aria-label*="إلغاء"], [aria-label*="Close"], [aria-label*="Back"]'
+    );
+
+    if (isBackOrClose) {
+      restoreScrollPositions();
+    } else if (!target.closest('.sheet, [role="dialog"]')) {
+      captureScrollPositions();
+    }
+  }, true);
+
+  window.addEventListener('popstate', restoreScrollPositions);
+})();
+
 </script>
 </body>
 </html>
