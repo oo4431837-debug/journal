@@ -140,7 +140,7 @@ html,body,main,#v,#sheet,.card,.cards,.cols,.grid,.gf,.mbar,.seg,.row,.li,.wrap,
 }
 
 /* تحسينات قائمة المتابعة والشارت التفاعلي مع الحفاظ على تخطيط الأجهزة */
-.watch-table{display:grid;gap:8px}.watch-head,.watch-item{display:grid;grid-template-columns:minmax(120px,1.25fr) minmax(90px,.9fr) minmax(72px,.7fr) 86px minmax(150px,1fr);gap:8px;align-items:center}.watch-head{padding:0 10px;color:var(--mut);font-size:11px}.watch-item{padding:10px;border:1px solid var(--bd);border-radius:12px;background:var(--card);min-width:0}.watch-item .coin{display:flex;align-items:center;gap:8px;min-width:0}.watch-item .coin b{display:block}.watch-item .coin small{display:block;color:var(--mut);font-size:11px}.watch-item .spark{width:82px;height:28px}.watch-actions{display:flex;gap:5px;flex-wrap:wrap}.watch-actions button{font-size:11px;padding:5px 7px;min-height:32px}.chart-interactive{position:relative;touch-action:pan-y;user-select:none}.chart-interactive svg{display:block;height:220px;overflow:visible;touch-action:none;user-select:none;-webkit-user-select:none}.chart-readout{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:7px 9px;margin:6px 0;border:1px solid var(--bd);border-radius:9px;background:rgba(7,19,36,.48);font-size:12px}.chart-readout b{color:var(--ac)}.idea-report-list{display:grid;gap:8px}.idea-report-row{border:1px solid var(--bd);border-radius:10px;padding:10px;background:var(--card)}
+.watch-table{display:grid;gap:8px}.watch-head,.watch-item{display:grid;grid-template-columns:minmax(120px,1.25fr) minmax(90px,.9fr) minmax(72px,.7fr) 86px minmax(150px,1fr);gap:8px;align-items:center}.watch-head{padding:0 10px;color:var(--mut);font-size:11px}.watch-item{padding:10px;border:1px solid var(--bd);border-radius:12px;background:var(--card);min-width:0}.watch-item .coin{display:flex;align-items:center;gap:8px;min-width:0}.watch-item .coin b{display:block}.watch-item .coin small{display:block;color:var(--mut);font-size:11px}.watch-item .spark{width:82px;height:28px}.watch-actions{display:flex;gap:5px;flex-wrap:wrap}.watch-actions button{font-size:11px;padding:5px 7px;min-height:32px}.chart-interactive{position:relative;touch-action:none;user-select:none;-webkit-user-select:none}.chart-interactive svg{display:block;height:220px;overflow:visible;touch-action:none;user-select:none;-webkit-user-select:none}.chart-readout{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:7px 9px;margin:6px 0;border:1px solid var(--bd);border-radius:9px;background:rgba(7,19,36,.48);font-size:12px}.chart-readout b{color:var(--ac)}.idea-report-list{display:grid;gap:8px}.idea-report-row{border:1px solid var(--bd);border-radius:10px;padding:10px;background:var(--card)}
 @media(max-width:620px){.watch-head{display:none}.watch-item{grid-template-columns:minmax(0,1fr) minmax(95px,.9fr);gap:8px}.watch-item .watch-change{grid-column:2;grid-row:2}.watch-item .spark{grid-column:1;grid-row:2;width:100%;max-width:120px}.watch-item .watch-actions{grid-column:1/-1}.watch-item .watch-price{text-align:end}.chart-interactive svg{height:190px}}
 @media(min-width:621px) and (max-width:899px){.watch-head,.watch-item{grid-template-columns:minmax(110px,1.2fr) minmax(85px,.9fr) 78px 70px minmax(125px,1fr)}}
 </style>
@@ -792,7 +792,7 @@ const pages = {
 const views = {
   home() {
     const h = new Date().getHours(), st = stats(), from = Date.now() - 7 * 864e5, wk = st.rows.filter((x) => (x.t.closedAt || 0) >= from), W = sum(wk.map((x) => x.r || 0)), top = st.byStr[0], best = st.rows.reduce((m, x) => Math.max(m, x.r || 0), 0);
-    const opens = S.trades.filter((t) => t.status === 'open').sort((a, b) => b.openedAt - a.openedAt), ideasOn = S.ideas.filter((i) => !CLOSED_I.includes(i.status)).length;
+    const opens = S.trades.filter((t) => t.status === 'open' && !t.paper).sort((a, b) => b.openedAt - a.openedAt), ideasOn = S.ideas.filter((i) => !CLOSED_I.includes(i.status)).length;
     const tc = tradeCounts(false), cap = capitalSummary();
     const growthBase = cap.dep > 0 ? cap.dep : S.set.balance;
     const growthPct = growthBase > 0 ? (cap.netAll / growthBase) * 100 : 0;
@@ -1682,8 +1682,11 @@ function attachChartCrosshair(root) {
   if(!wrap||!svg||!out||!dataEl)return;
   let candles=[]; try{candles=JSON.parse(dataEl.dataset.candles||'[]')}catch(e){}
   const vx=svg.querySelector('[data-cross-x]'), vy=svg.querySelector('[data-cross-y]');
-  const update=(ev)=>{if(!candles.length)return; if(ev.cancelable)ev.preventDefault(); const pt=ev.pointerType==='touch'&&ev.clientX===0&&ev.clientY===0&&ev.changedTouches?ev.changedTouches[0]:ev; const r=svg.getBoundingClientRect(), x=Math.max(0,Math.min(300,(pt.clientX-r.left)/r.width*300)), y=Math.max(0,Math.min(150,(pt.clientY-r.top)/r.height*150)), idx=Math.max(0,Math.min(candles.length-1,Math.floor(x/300*candles.length))), c=candles[idx]; if(!c)return; out.innerHTML=`<b>${fmtDateTime(c.t)}</b><span>فتح ${f(c.o,6)}</span><span class="up">أعلى ${f(c.h,6)}</span><span class="dn">أدنى ${f(c.l,6)}</span><span>إغلاق <b>${f(c.c,6)}</b></span>`; const cx=(idx+.5)*(300/candles.length); vx.setAttribute('x1',cx);vx.setAttribute('x2',cx);vy.setAttribute('y1',y);vy.setAttribute('y2',y);};
-  svg.addEventListener('pointermove',update,{passive:false}); svg.addEventListener('pointerdown',update,{passive:false}); svg.addEventListener('pointerup',update,{passive:false});
+  const update=(ev)=>{if(!candles.length)return; if(ev.cancelable)ev.preventDefault(); const pt=ev.changedTouches&&ev.changedTouches.length?ev.changedTouches[0]:ev; const r=svg.getBoundingClientRect(), x=Math.max(0,Math.min(300,(pt.clientX-r.left)/r.width*300)), y=Math.max(0,Math.min(150,(pt.clientY-r.top)/r.height*150)), idx=Math.max(0,Math.min(candles.length-1,Math.floor(x/300*candles.length))), c=candles[idx]; if(!c)return; out.innerHTML=`<b>${fmtDateTime(c.t)}</b><span>فتح ${f(c.o,6)}</span><span class="up">أعلى ${f(c.h,6)}</span><span class="dn">أدنى ${f(c.l,6)}</span><span>إغلاق <b>${f(c.c,6)}</b></span>`; const cx=(idx+.5)*(300/candles.length); vx.setAttribute('x1',cx);vx.setAttribute('x2',cx);vy.setAttribute('y1',y);vy.setAttribute('y2',y);};
+  svg.style.touchAction='none'; svg.style.cursor='crosshair';
+  svg.addEventListener('pointerdown',(ev)=>{if(ev.cancelable)ev.preventDefault();try{svg.setPointerCapture(ev.pointerId)}catch(e){}update(ev)},{passive:false});
+  svg.addEventListener('pointermove',(ev)=>{if(ev.buttons!==0||ev.pointerType==='touch')update(ev)},{passive:false});
+  svg.addEventListener('pointerup',update,{passive:false});
   svg.addEventListener('touchstart',update,{passive:false}); svg.addEventListener('touchmove',update,{passive:false});
   svg.addEventListener('pointerleave',()=>{out.innerHTML='<b>حرّك المؤشر فوق الشموع</b><span>السعر والوقت وبيانات OHLC ستظهر هنا</span>';vx.setAttribute('x1',0);vx.setAttribute('x2',0);vy.setAttribute('y1',0);vy.setAttribute('y2',0);});
 }
@@ -1712,7 +1715,7 @@ Object.assign(act, {
   async chload() {
     const s = ($('#ch-s').value || 'BTCUSDT').trim().toUpperCase(), iv = $('#ch-i').value || '1h', box = $('#ch'); if (!okSym(s)) { box.textContent = 'رمز غير صالح'; return; }
     ui.ch = { s, i: iv };
-    try { const kk = await getK(s, iv, 300), k = kk.slice(-120), a = analyze(k), first = k[0].o, ia = indAll(kk); box.innerHTML = `<div class="row"><b>${esc(s)} · ${iv}</b><b class="${cls(a.p - first)}">${f(a.p, 6)}</b></div>${chartSvg(k)}<div class="mut">الأزرق EMA20 والبرتقالي EMA50 · مرّر المؤشر أو المس الشارت لقراءة الشمعة</div><div style="margin-top:8px">${sigTags(a)}</div><div class="row" style="margin-top:8px"><button class="s" data-a="wscan" data-s="${esc(s)}">فحص هذه العملة</button><button class="s" data-a="waddquick" data-s="${esc(s)}">إضافة للمتابعة</button></div>${indHtml(ia)}${row('أقرب دعم', lvl(a.sup))}${row('أقرب مقاومة', lvl(a.res))}${row('ATR', f(a.atr, 6))}`; attachChartCrosshair(box); }
+    try { const kk = await getK(s, iv, 300), k = kk.slice(-120), a = analyze(k), first = k[0].o, ia = indAll(kk); box.innerHTML = `<div class="row"><b>${esc(s)} · ${iv}</b><b class="${cls(a.p - first)}">${f(a.p, 6)}</b></div>${chartSvg(k)}<div class="mut">الأزرق EMA20 والبرتقالي EMA50 · اسحب بإصبعك أو حرّك المؤشر فوق الشموع لقراءة بيانات كل شمعة</div><div style="margin-top:8px">${sigTags(a)}</div><div class="row" style="margin-top:8px"><button class="s" data-a="wscan" data-s="${esc(s)}">فحص هذه العملة</button><button class="s" data-a="waddquick" data-s="${esc(s)}">إضافة للمتابعة</button></div>${indHtml(ia)}${row('أقرب دعم', lvl(a.sup))}${row('أقرب مقاومة', lvl(a.res))}${row('ATR', f(a.atr, 6))}`; attachChartCrosshair(box); }
     catch (e) { box.textContent = 'تعذر تحميل الشارت. تحقق من الرمز والاتصال.'; }
   },
   async liqload() {
@@ -1802,7 +1805,14 @@ const nid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 Object.assign(act, {
   tab(d) { saveScrollNow(); pushRoute(); ui.tab = d.k; ui.page = null; ui.del = null; setNextScroll(ui.scrollMap['tab:' + d.k] || 0); render(); },
   back() {
-    saveScrollNow(); if(history.state && history.state.appRoute){history.back();return;}
+    saveScrollNow();
+    // Returning from a watchlist chart must always restore the exact watchlist route.
+    if (ui.page === 'charts' && ui.chartReturn) {
+      const r = ui.chartReturn; ui.chartReturn = null;
+      ui.tab = r.tab || 'desk'; ui.page = r.page || 'watch';
+      setNextScroll(r.scroll || 0); render(); return;
+    }
+    // Do not delegate app navigation to browser history: its initial entry can be the home screen.
     ui.page = null;
     setNextScroll(ui.scrollMap['tab:' + ui.tab] || 0);
     render();
@@ -2467,7 +2477,7 @@ Object.assign(act, {
       events: [{ type: 'from_scanner', label: 'فتح من الفاحص/الماسح بمقترح 1R', price: pr6(v.en), at: now }]
     });
   },
-  wchart(d) { saveScrollNow(); pushRoute(); ui.ch.s = d.s; ui.page = 'charts'; setNextScroll(0); render(); },
+  wchart(d) { saveScrollNow(); ui.chartReturn = {tab:ui.tab, page:ui.page||'watch', scroll:window.scrollY||0}; ui.ch.s = d.s; ui.page = 'charts'; setNextScroll(0); render(); },
   mvtab(d) { ui.mv = d.k; const e = $('#mv'); if (e) e.innerHTML = mvHtml(); if (d.k === 'rsi') rsiRun(); },
   calref() { loadCal(true); loadNews(true); },
 });
@@ -2513,6 +2523,8 @@ window.addEventListener('popstate', (ev) => {
     ui.ideaForm = null;
     setNextScroll(ui.scrollMap[currentRouteKey()] || 0);
     render();
+  } else if (ui.page === 'charts' && ui.chartReturn) {
+    const r=ui.chartReturn; ui.chartReturn=null; ui.tab=r.tab||'desk'; ui.page=r.page||'watch'; setNextScroll(r.scroll||0); render();
   } else if(ev.state && ev.state.appRoute){ restoreRoute(ev.state.appRoute); } else if (ui.page) { ui.page = null; setNextScroll(ui.scrollMap['tab:' + ui.tab] || 0); render(); }
 });
 const sheetTop = (t) => `<div class="sbar"><button class="s back" data-a="cancel" aria-label="رجوع">→ رجوع</button><h1>${t}</h1></div>`;
