@@ -61,6 +61,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:6px 4px;t
 .bar.risk{background:var(--bd)}.bar.risk i{background:var(--dn)}.bar.risk.good i{background:var(--up)}
 .qa{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;padding:8px 2px}.qa b{font-size:18px}
 .toast{position:fixed;top:calc(10px + env(safe-area-inset-top,0px));left:12px;right:12px;z-index:30;background:var(--card);border:1px solid var(--ac);padding:10px;border-radius:10px;text-align:center}
+.r1-box{margin-top:8px;padding:9px 10px;border:1px solid rgba(74,163,255,.35);border-radius:10px;background:rgba(74,163,255,.08)}
 
 #top{position:sticky;top:0;z-index:6;background:rgba(7,19,36,.88);backdrop-filter:blur(8px);border-bottom:1px solid var(--bd)}
 :root[data-theme="light"] #top{background:rgba(255,255,255,.9)}
@@ -203,6 +204,32 @@ try { const l = JSON.parse(localStorage.getItem('tic_s') || '{}'); S = Object.as
 let dbDoc = null, timer = null, synced = false;
 
 const dir = (t) => (t.side === 'long' ? 1 : -1);
+
+function calc1RSuggestion(entry, stop) {
+  const bal = (S && S.set && Number(S.set.balance) > 0) ? Number(S.set.balance) : 1000;
+  const riskDollar = +(bal * 0.01).toFixed(2); // 1% من رأس المال = 10$ عند 1000$
+  if (!(entry > 0 && stop > 0 && entry !== stop)) {
+    return { valid: false, riskDollar, bal, stopDist: 0, stopPct: 0, qty: 0, usd: 0 };
+  }
+  const stopDist = Math.abs(entry - stop);
+  const stopPct = (stopDist / entry) * 100;
+  const qty = riskDollar / stopDist;
+  const usd = qty * entry;
+  return { valid: true, riskDollar, bal, stopDist, stopPct, qty, usd };
+}
+
+function r1SuggestionHtml(entry, stop, targetKind) {
+  const s1 = calc1RSuggestion(entry, stop);
+  const btnAct = targetKind === 'idea' ? 'applyr1idea' : 'applyr1trade';
+  if (!s1.valid) {
+    return `<div class="r1-box"><div class="row"><b>مقترح المبلغ على 1R (${f((S.set.balance || 1000) * 0.01, 0)}$ · 1%)</b><span class="tag">بانتظار الدخول والوقف</span></div><div class="mut" style="font-size:12px;margin-top:4px">أدخل سعر الدخول ووقف الخسارة ليظهر المبلغ المقترح الذي يساوي 1R = ${f((S.set.balance || 1000) * 0.01, 0)}$ خسارة.</div></div>`;
+  }
+  return `<div class="r1-box">
+    <div class="row"><b>مقترح المبلغ على 1R = ${f(s1.riskDollar, 2)}$ (1% من ${f(s1.bal, 0)}$)</b><button class="s" data-a="${btnAct}">تطبيق مقترح 1R</button></div>
+    <div style="margin-top:6px;font-size:13px">المبلغ المقترح: <b class="up num">${f(s1.usd, 2)} $</b> · الكمية المقترحة: <b class="num">${f(s1.qty, 6)}</b> وحدة</div>
+    <div class="mut" style="font-size:12px;margin-top:2px">مسافة الوقف: <span class="num">${f(s1.stopDist, 6)}</span> (${f(s1.stopPct, 2)}%) — عند ضرب الوقف تكون الخسارة <b class="dn num">-${f(s1.riskDollar, 2)}$ (1R)</b>.</div>
+  </div>`;
+}
 
 function normalizeTpShares(t) {
   const tps = Array.isArray(t.tps) ? t.tps : [];
@@ -678,7 +705,7 @@ function ideaCard(i) {
   const hitCount = i.tpi || 0;
   const evs = Array.isArray(i.events) ? i.events : [];
   const det = open ? `<div style="margin-top:8px">${row('تاريخ التسجيل', fmtDateTime(i.at))}${row('الدخول', f(i.entry, 6))}${row('الوقف', f(i.stop, 6))}${i.trailingStop != null ? row('الوقف المتحرك', f(i.trailingStop, 6), 'ac') : ''}${row('الأهداف', (i.tps || []).map((p, k) => (k < hitCount ? '✓ ' : '') + f(p, 6) + ' (' + f(c.rrs[k], 1) + 'R)').join('، ') || '-')}
-    ${i.cur != null ? row('السعر المتابع', f(i.cur, 6)) : ''}${i.qty > 0 ? row('الحجم', f(i.qty, 6) + ' وحدة · ' + f(i.usd) + ' $') + row('المخاطرة', f(c.risk) + ' $', 'dn') : ''}${i.strategy ? row('الاستراتيجية', esc(i.strategy)) : ''}
+    ${i.cur != null ? row('السعر المتابع', f(i.cur, 6)) : ''}${i.qty > 0 ? row('الحجم (مقترح 1R)', f(i.qty, 6) + ' وحدة · ' + f(i.usd) + ' $') + row('المخاطرة 1R', f(c.risk) + ' $', 'dn') : ''}${i.strategy ? row('الاستراتيجية', esc(i.strategy)) : ''}
     ${i.reason ? `<div class="mut">${esc(i.reason)}</div>` : ''}${i.note ? `<div class="mut">${esc(i.note)}</div>` : ''}
     ${evs.length ? `<div class="evlog"><b>سجل الأحداث التلقائي (التاريخ والوقت):</b>${evs.slice().reverse().map((ev) => `<div>• ${esc(ev.label)} @ <span class="num">${f(ev.price, 6)}</span> <span class="mut">(${fmtDateTime(ev.at)})</span></div>`).join('')}</div>` : ''}
     <div class="seg">${Object.entries(ISTAT).map(([k, t]) => `<button class="${i.status === k ? 'on' : ''}" data-a="istat" data-id="${i.id}" data-k="${k}">${t}</button>`).join('')}</div>
@@ -806,7 +833,7 @@ const views = {
     <button class="p" style="margin-top:8px" data-a="pickbg">📷 اختيار صورة من المعرض تلقائياً</button>
     <label style="margin-top:10px">أو رابط صورة مباشر (اختياري)<input id="p-bg" value="${esc(S.set.bgUrl || '')}" placeholder="https://..."></label>
     <div class="row" style="margin-top:8px"><button class="s" data-a="savebg">حفظ الرابط</button><button class="s" data-a="clearbg">الافتراضية</button></div>
-    <label style="margin-top:10px">الرصيد الافتراضي (USDT)<input id="p-bal" type="number" inputmode="decimal" value="${S.set.balance}"></label></div>
+    <label style="margin-top:10px">الرصيد الافتراضي (USDT) — الأساس لحساب 1R = 1%<input id="p-bal" type="number" inputmode="decimal" value="${S.set.balance}"></label></div>
     <div class="card"><b>التداول</b>${lk('trades', 'يوميات التداول (' + tc.total + ')', 'شراء ' + tc.longs + ' · بيع ' + tc.shorts + ' · مفتوحة ' + tc.open)}${lk('alerts', 'تنبيهات الأسعار (' + S.alerts.filter((a) => !a.fired).length + ')', 'مستويات الأسعار')}${lk('watch', 'قائمة المتابعة (' + S.watch.length + ')', 'عملاتك المفضلة')}${lk('paper', 'تداول افتراضي', 'تدرّب بدون مخاطرة')}${lk('capital', 'رأس المال', 'الرصيد المتحرك والإيداعات والسحوبات')}${lk('guard', 'حارس الحساب الممول', 'حدود المخاطرة')}${lk('strat', 'أداء الاستراتيجيات', 'الأرباح والخسائر ونسبة الفوز')}${lk('acct', 'حساب التداول', 'Binance وBybit للقراءة فقط')}</div>
     <div class="card"><b>الإنجازات</b>${lk('ach', 'الشارات والإنجازات', achievements().filter((a) => a[1]).length + ' من ' + achievements().length)}</div>
     <div class="card"><b>الإشعارات</b>${tg('ideas', 'تنبيهات الأفكار')}${tg('offers', 'العروض')}${tg('community', 'تحديثات المجتمع')}<div class="mut">تُحفظ تفضيلاتك الآن، ويبدأ الإرسال الفعلي عند ربط الخادم.</div></div>
@@ -881,6 +908,7 @@ function sheetHtml(t) {
   <label>سعر الدخول<input id="f-en" type="number" inputmode="decimal" step="any" value="${t.entry || ''}"></label>
   <label>وقف الخسارة<input id="f-st" type="number" inputmode="decimal" step="any" value="${t.stop || ''}"></label></div>
   <datalist id="pairs">${['BTCUSDT', 'ETHUSDT', 'BNBUSDT', 'SOLUSDT', 'XRPUSDT', 'DOGEUSDT', 'FHEUSDT', 'CLOUSDT'].map((x) => `<option>${x}</option>`).join('')}</datalist>
+  <div id="f-r1">${r1SuggestionHtml(t.entry, t.stop, 'trade')}</div>
   <div class="card" style="margin-top:8px"><div class="row"><b>الأهداف ونسب الكمية (%)</b><button class="s" data-a="addtp">+ هدف</button></div><div class="mut" style="font-size:12px">لو هدف واحد يغلق الصفقة بالكامل، ولو أكثر من هدف يُنقل الوقف للدخول بعد الهدف الأول وتُوزّع الكمية حسب النسب.</div><div id="tps">${renderTpListHtml(t.tps, shares)}</div></div>
   <div class="card"><b>حجم الصفقة</b><div class="seg"><button class="${t.sizeMode === 'qty' ? 'on' : ''}" data-a="smode" data-k="qty">الكمية</button><button class="${t.sizeMode === 'usd' ? 'on' : ''}" data-a="smode" data-k="usd">الدولار USD</button></div>
   <div class="grid"><label id="f-sl">${t.sizeMode === 'usd' ? 'الحجم (USD)' : 'الكمية (وحدات)'}<input id="f-size" type="number" inputmode="decimal" step="any" value="${(t.sizeMode === 'usd' ? t.usd : t.qty) || ''}"></label>
@@ -928,6 +956,7 @@ function readForm() {
 }
 function preview() {
   const t = readForm(), e = $('#f-prev'); $('#f-exw').hidden = t.status !== 'closed';
+  const r1El = $('#f-r1'); if (r1El) r1El.innerHTML = r1SuggestionHtml(t.entry, t.stop, 'trade');
   if (!(t.entry > 0 && t.stop > 0 && t.entry !== t.stop && (t.qty > 0))) { e.innerHTML = '<span class="mut">أدخل الدخول والوقف والحجم لتظهر الحسابات.</span>'; return; }
   const c = calc({ ...t, exit: t.exit > 0 ? t.exit : null }), r = (a, b, k) => `<div class="row"><span class="mut">${a}</span><b class="${k || ''}">${b}</b></div>`;
   const sh = normalizeTpShares(t);
@@ -936,7 +965,14 @@ function preview() {
 }
 function openSheet(t) {
   const now = Date.now();
-  form = t || { symbol: 'BTCUSDT', tf: '1h', side: 'long', status: 'open', sizeMode: 'qty', tps: [], tpShares: [], remFactor: 1, realizedPartial: 0, tpi: 0, fees: 0, openedAt: now, updatedAt: now, events: [{ type: 'created', label: 'إنشاء الصفقة', price: 0, at: now }] };
+  let base = t || { symbol: 'BTCUSDT', tf: '1h', side: 'long', status: 'open', sizeMode: 'usd', tps: [], tpShares: [], remFactor: 1, realizedPartial: 0, tpi: 0, fees: 0, openedAt: now, updatedAt: now, events: [{ type: 'created', label: 'إنشاء الصفقة', price: 0, at: now }] };
+  if (base.entry > 0 && base.stop > 0 && base.entry !== base.stop && !((base.sizeMode === 'usd' ? base.usd : base.qty) > 0)) {
+    const s1 = calc1RSuggestion(base.entry, base.stop);
+    if (s1.valid) {
+      base = { ...base, sizeMode: base.sizeMode || 'usd', usd: +s1.usd.toFixed(2), qty: +s1.qty.toFixed(6) };
+    }
+  }
+  form = base;
   const s = $('#sheet'); s.innerHTML = sheetHtml(form); showSheet(s); preview();
 }
 $('#sheet').addEventListener('input', () => form && preview());
@@ -965,6 +1001,25 @@ const act = {
   sub(d) { ui.sub = d.k; render(); }, filter(d) { ui.filter = d.k; render(); },
   add() { openSheet(null); }, cancel() { form = null; $('#sheet').hidden = true; },
   edit(d) { openSheet({ ...S.trades.find((t) => t.id === d.id) }); },
+  applyr1trade() {
+    if (!form) return;
+    const en = num($('#f-en').value), st = num($('#f-st').value);
+    const s1 = calc1RSuggestion(en, st);
+    if (!s1.valid) { notify('أدخل سعر الدخول ووقف الخسارة أولاً'); return; }
+    const val = form.sizeMode === 'usd' ? +s1.usd.toFixed(2) : +s1.qty.toFixed(6);
+    $('#f-size').value = val;
+    preview();
+    notify(`تم تطبيق مقترح 1R (${f(s1.usd, 2)}$ = ${f(s1.riskDollar, 2)}$ مخاطرة)`);
+  },
+  applyr1idea() {
+    const en = num($('#i-en').value), st = num($('#i-st').value);
+    const s1 = calc1RSuggestion(en, st);
+    if (!s1.valid) { notify('أدخل سعر الدخول ووقف الخسارة أولاً'); return; }
+    const mode = $('#i-sm').value;
+    $('#i-size').value = mode === 'usd' ? +s1.usd.toFixed(2) : +s1.qty.toFixed(6);
+    ideaPrev();
+    notify(`تم تطبيق مقترح 1R (${f(s1.usd, 2)}$ = ${f(s1.riskDollar, 2)}$ مخاطرة)`);
+  },
   addtp() {
     const wrap = document.createElement('div');
     wrap.className = 'tp-row';
@@ -1483,7 +1538,22 @@ async function evalIdeas() {
   if (ch) { persist('idea_auto_track'); if (!ui.page && ui.tab === 'ideas' && $('#sheet').hidden) render(); }
 }
 const tmo = (u, ms = 5500) => { const c = new AbortController(), id = setTimeout(() => c.abort(), ms); return fetch(u, { signal: c.signal, cache: 'no-store' }).then((r) => { if (!r.ok) throw new Error('http ' + r.status); return r.json(); }).finally(() => clearTimeout(id)); };
-async function klines(s, qs) { const H = [BN + '/api/v3/klines', 'https://data-api.binance.vision/api/v3/klines', BF + '/fapi/v1/klines'], pf = ui.kh[s], order = [...(pf != null ? [pf] : ui.uniFut ? [2] : []), 0, 1, 2].filter((x, i, ar) => ar.indexOf(x) === i); let er; for (const i of order) { try { const r = toK(await tmo(H[i] + '?symbol=' + s + '&' + qs, 7000)); ui.kh[s] = i; return r; } catch (e) { er = e; } } throw er; }
+async function klines(s, qs) {
+  const H = [BN + '/api/v3/klines', 'https://data-api.binance.vision/api/v3/klines', BF + '/fapi/v1/klines'];
+  const pf = ui.kh[s];
+  const src = ui.pmeta[s] && ui.pmeta[s].src;
+  const preferFut = ui.uniFut || (src && src.includes('Futures'));
+  const order = [...(pf != null ? [pf] : preferFut ? [2, 0, 1] : [0, 1, 2]), 0, 1, 2].filter((x, i, ar) => ar.indexOf(x) === i);
+  let er;
+  for (const i of order) {
+    try {
+      const r = toK(await tmo(H[i] + '?symbol=' + s + '&' + qs, 7000));
+      ui.kh[s] = i;
+      return r;
+    } catch (e) { er = e; }
+  }
+  throw er;
+}
 const bnp = (d) => d.map((x) => [x.symbol, +x.price]);
 const PX_SRC = [
   ['Binance Futures', BF + '/fapi/v1/ticker/price', bnp],
@@ -1659,7 +1729,13 @@ calcOut = function () {
 };
 function openIdea(i) {
   ui.ideaForm = i ? { id: i.id } : {}; form = null;
-  const t = i || { symbol: 'BTCUSDT', tf: '1h', side: 'long', sizeMode: 'qty', tps: [] };
+  let t = i || { symbol: 'BTCUSDT', tf: '1h', side: 'long', sizeMode: 'usd', tps: [] };
+  if (t.entry > 0 && t.stop > 0 && t.entry !== t.stop && !((t.sizeMode === 'usd' ? t.usd : t.qty) > 0)) {
+    const s1 = calc1RSuggestion(t.entry, t.stop);
+    if (s1.valid) {
+      t = { ...t, sizeMode: t.sizeMode || 'usd', usd: +s1.usd.toFixed(2), qty: +s1.qty.toFixed(6) };
+    }
+  }
   const tps = (t.tps && t.tps.length ? t.tps : ['', '']).map((p) => `<input class="tp" type="number" inputmode="decimal" step="any" value="${p}">`).join('');
   const s = $('#sheet');
   s.innerHTML = sheetTop(i ? 'تعديل فكرة' : 'فكرة جديدة') + `<div class="grid">
@@ -1669,6 +1745,7 @@ function openIdea(i) {
   <label>سعر الدخول<input id="i-en" type="number" inputmode="decimal" step="any" value="${t.entry || ''}"></label>
   <label>وقف الخسارة<input id="i-st" type="number" inputmode="decimal" step="any" value="${t.stop || ''}"></label></div>
   <datalist id="pairs">${['BTCUSDT', 'ETHUSDT', 'BNBUSDT', 'SOLUSDT', 'XRPUSDT', 'DOGEUSDT', 'FHEUSDT', 'CLOUSDT'].map((x) => `<option>${x}</option>`).join('')}</datalist>
+  <div id="i-r1">${r1SuggestionHtml(t.entry, t.stop, 'idea')}</div>
   <div class="card" style="margin-top:8px"><div class="row"><b>الأهداف</b><button class="s" data-a="addtp">+ هدف</button></div><div class="grid g3" id="tps">${tps}</div></div>
   <div class="card"><b>حجم الصفقة</b><div class="grid"><label>طريقة الإدخال<select id="i-sm"><option value="qty" ${t.sizeMode !== 'usd' ? 'selected' : ''}>الكمية (وحدات)</option><option value="usd" ${t.sizeMode === 'usd' ? 'selected' : ''}>الحجم بالدولار USD</option></select></label>
   <label>الحجم<input id="i-size" type="number" inputmode="decimal" step="any" value="${(t.sizeMode === 'usd' ? t.usd : t.qty) || ''}"></label></div></div>
@@ -1681,6 +1758,7 @@ function openIdea(i) {
 function ideaPrev() {
   const g = (i) => { const e = $('#' + i); return e ? e.value : ''; }, e = $('#i-prev'); if (!e) return;
   const en = num(g('i-en')), st = num(g('i-st')), sz = num(g('i-size')), mode = g('i-sm');
+  const r1El = $('#i-r1'); if (r1El) r1El.innerHTML = r1SuggestionHtml(en, st, 'idea');
   if (!(en > 0 && st > 0 && en !== st)) { e.innerHTML = '<span class="mut">أدخل الدخول والوقف لتظهر الحسابات.</span>'; return; }
   const qty = sz > 0 ? (mode === 'qty' ? sz : sz / en) : 0, dist = Math.abs(en - st), tps = $$('.tp').map((x) => num(x.value)).filter((x) => x > 0);
   e.innerHTML = (qty > 0 ? row('الكمية', f(qty, 6)) + row('القيمة', f(qty * en) + ' $') + row('المخاطرة', f(qty * dist) + ' $ (' + f((qty * dist / S.set.balance) * 100) + '% من الرصيد)', 'dn') : '<span class="mut">أدخل الحجم لحساب المخاطرة.</span>')
@@ -1701,9 +1779,11 @@ Object.assign(act, {
   ihist(d) { ui.hist = !!d.k; render(); }, iopen(d) { ui.open = ui.open === d.id ? null : d.id; render(); },
   inew() { openIdea(null); }, iedit(d) { openIdea(S.ideas.find((i) => i.id === d.id)); },
   isave() {
-    const g = (i) => $('#' + i).value, mode = g('i-sm'), sz = num(g('i-size')), en = num(g('i-en'));
-    const t = { kind: 'idea', symbol: g('i-sym').trim().toUpperCase(), tf: g('i-tf'), side: g('i-side'), entry: en, stop: num(g('i-st')), tps: $$('.tp').map((e) => num(e.value)).filter((x) => x > 0), sizeMode: mode, strategy: g('i-str').trim(), reason: g('i-why').trim(), note: g('i-note').trim().slice(0, 300) };
-    t.qty = sz > 0 ? (mode === 'qty' ? sz : sz / en) : 0; t.usd = sz > 0 ? (mode === 'usd' ? sz : sz * en) : 0;
+    const g = (i) => $('#' + i).value, mode = g('i-sm'), sz = num(g('i-size')), en = num(g('i-en')), st = num(g('i-st'));
+    const s1 = calc1RSuggestion(en, st);
+    const effSz = sz > 0 ? sz : (s1.valid ? (mode === 'usd' ? +s1.usd.toFixed(2) : +s1.qty.toFixed(6)) : 0);
+    const t = { kind: 'idea', symbol: g('i-sym').trim().toUpperCase(), tf: g('i-tf'), side: g('i-side'), entry: en, stop: st, tps: $$('.tp').map((e) => num(e.value)).filter((x) => x > 0), sizeMode: mode, strategy: g('i-str').trim(), reason: g('i-why').trim(), note: g('i-note').trim().slice(0, 300) };
+    t.qty = effSz > 0 ? (mode === 'qty' ? effSz : effSz / en) : 0; t.usd = effSz > 0 ? (mode === 'usd' ? effSz : effSz * en) : 0;
     const er = validate(t); if (er) { $('#i-err').textContent = er; return; }
     const now = Date.now();
     const isNewIdea = !(ui.ideaForm && ui.ideaForm.id);
@@ -1719,8 +1799,11 @@ Object.assign(act, {
   itotrade(d) {
     const i = S.ideas.find((x) => x.id === d.id); if (!i) return;
     const now = Date.now();
+    const s1 = calc1RSuggestion(i.entry, i.stop);
+    const usdVal = i.usd > 0 ? i.usd : (s1.valid ? +s1.usd.toFixed(2) : 0);
+    const qtyVal = i.qty > 0 ? i.qty : (s1.valid ? +s1.qty.toFixed(6) : 0);
     S.ideas = S.ideas.map((x) => (x.id === i.id && x.status === 'pending' ? { ...x, status: 'active' } : x)); persist();
-    openSheet({ symbol: i.symbol, tf: i.tf || '1h', side: i.side, status: 'open', sizeMode: i.sizeMode || 'qty', entry: i.entry, stop: i.stop, tps: i.tps || [], tpShares: normalizeTpShares(i), remFactor: 1, realizedPartial: 0, tpi: 0, qty: i.qty, usd: i.usd, strategy: i.strategy, reason: i.reason, notes: i.note, fees: 0, openedAt: now, updatedAt: now, events: [{ type: 'from_idea', label: 'تحويل من فكرة إلى صفقة مفتوحة', price: i.entry, at: now }] });
+    openSheet({ symbol: i.symbol, tf: i.tf || '1h', side: i.side, status: 'open', sizeMode: i.sizeMode || 'usd', entry: i.entry, stop: i.stop, tps: i.tps || [], tpShares: normalizeTpShares(i), remFactor: 1, realizedPartial: 0, tpi: 0, qty: qtyVal, usd: usdVal, strategy: i.strategy, reason: i.reason, notes: i.note, fees: 0, openedAt: now, updatedAt: now, events: [{ type: 'from_idea', label: 'تحويل من فكرة إلى صفقة مفتوحة', price: i.entry, at: now }] });
   },
   wadd() { const s = $('#w-sym').value.trim().toUpperCase(); if (!/^[A-Z0-9]{3,20}$/.test(s)) { $('#w-err').textContent = 'رمز غير صالح'; return; } S.watch.unshift({ id: nid(), symbol: s, level: num($('#w-lv').value) || null, note: $('#w-note').value.trim().slice(0, 200) }); persist(); render(); },
   wdel(d) { S.watch = S.watch.filter((x) => x.id !== d.id); persist(); render(); },
@@ -1932,7 +2015,7 @@ function evalSideCond(x, c, sideDir) {
     chk(true, a.volr != null && a.volr >= c.vmin, `حجم ×${f(a.volr, 1)}`, `حجم ضعيف ×${f(a.volr, 1)}`);
   }
 
-  if (c.useChg && has(c.chg)) {
+  if (c.useChg && has(c.chg) && isFinite(x.c)) {
     chk(true, m * x.c >= c.chg, `زخم 24س ${sg(x.c)}${f(x.c, 1)}%`, `زخم 24س ${f(x.c, 1)}%`);
   }
 
@@ -1970,7 +2053,8 @@ function scLevels(x, c, sideOverride) {
     st = Math.max(st, x.res * 1.0015);
   }
   const riskDist = Math.max(Math.abs(en - st), 1e-9);
-  return { side: effSide, m, en, st, t1: en + m * riskDist * 1.5, t2: en + m * riskDist * 3, r: riskDist };
+  const s1 = calc1RSuggestion(en, st);
+  return { side: effSide, m, en, st, t1: en + m * riskDist * 1.5, t2: en + m * riskDist * 3, r: riskDist, s1 };
 }
 
 function htfWarningHtml(x, effSide) {
@@ -1990,29 +2074,31 @@ function singleCardHtml(x, c) {
     : x.ev.pass
       ? `<span class="tag up">فرصة دخول مطابقة (${SIDE[v.side]}) ✓</span>`
       : `<span class="tag dn">لا توجد فرصة دخول مطابقة حالياً (${x.ev.ok.length}/${totalConds} شروط)</span>`;
+  const chgPart = isFinite(x.c) ? ` <span class="${cls(x.c)}">${sg(x.c)}${f(x.c, 1)}%</span>` : '';
   return `<div class="card idea ${x.ev.pass ? (v.m > 0 ? 'up' : 'dn') : 'ac'}">
-    <div class="row"><b>${esc(x.s)} · ${SIDE[v.side]} (${c.iv})</b><b class="num">${f(a.p, 6)} <span class="${cls(x.c)}">${sg(x.c)}${f(x.c, 1)}%</span></b></div>
+    <div class="row"><b>${esc(x.s)} · ${SIDE[v.side]} (${c.iv})</b><b class="num">${f(a.p, 6)}${chgPart}</b></div>
     <div style="margin-top:8px">${verdict} <span class="mut" style="font-size:12px">· ${fmtDateTime(x.t)}</span></div>
     ${htfWarningHtml(x, v.side)}
     ${indHtml(a, c.ma)}
     <div style="margin-top:8px">${row('أقرب دعم', lvl(x.sup))}${row('أقرب مقاومة', lvl(x.res))}${row('ATR (14)', f(a.atr, 6))}${row('حجم التداول 24س', x.v != null ? bfmt(x.v) + ' $' : '-')}</div>
     <div style="margin-top:8px">${x.ev.ok.map((t) => `<span class="tag up">✓ ${t}</span>`).join(' ')} ${x.ev.bad.map((t) => `<span class="tag dn">✕ ${t}</span>`).join(' ')}</div>
     <div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--bd)">
-      <b>مستويات استرشادية منسّقة بين الفريمات (${SIDE[v.side]}):</b>
-      ${row('دخول استرشادي', f(v.en, 6))}${row('وقف الخسارة (ATR + دعم/مقاومة)', f(v.st, 6), 'dn')}${row('الهدف 1 (1.5R)', f(v.t1, 6), 'up')}${row('الهدف 2 (3R)', f(v.t2, 6), 'up')}${row('نسبة العائد للمخاطرة', '1 : 3', 'up')}
+      <b>مستويات استرشادية ومقترح 1R (${f(v.s1.riskDollar, 2)}$) منسّقة بين الفريمات (${SIDE[v.side]}):</b>
+      ${row('دخول استرشادي', f(v.en, 6))}${row('وقف الخسارة (ATR + دعم/مقاومة)', f(v.st, 6), 'dn')}${row('الهدف 1 (1.5R)', f(v.t1, 6), 'up')}${row('الهدف 2 (3R)', f(v.t2, 6), 'up')}${row('المبلغ المقترح (1R = ' + f(v.s1.riskDollar, 2) + '$)', f(v.s1.usd, 2) + ' $ (' + f(v.s1.qty, 4) + ' وحدة)', 'up')}${row('نسبة العائد للمخاطرة', '1 : 3', 'up')}
     </div>
-    <div class="row" style="margin-top:10px"><button class="s" data-a="scidea2" data-s="${x.s}">＋ إلى الأفكار</button><button class="s" data-a="sctrade" data-s="${x.s}">＋ إلى الصفقات</button><button class="s" data-a="wchart" data-s="${x.s}">الشارت</button></div>
+    <div class="row" style="margin-top:10px"><button class="s" data-a="scidea2" data-s="${x.s}">＋ إلى الأفكار (1R)</button><button class="s" data-a="sctrade" data-s="${x.s}">＋ إلى الصفقات (1R)</button><button class="s" data-a="wchart" data-s="${x.s}">الشارت</button></div>
   </div>`;
 }
 
 function scCard(x, c) {
   const a = x.a, v = scLevels(x, c, x.ev && x.ev.side);
-  return `<div class="card idea ${v.m > 0 ? 'up' : 'dn'}"><div class="row"><b>${esc(x.s)} · ${SIDE[v.side]}</b><b class="num">${f(a.p, 6)} <span class="${cls(x.c)}">${sg(x.c)}${f(x.c, 1)}%</span></b></div>
+  const chgPart = isFinite(x.c) ? ` <span class="${cls(x.c)}">${sg(x.c)}${f(x.c, 1)}%</span>` : '';
+  return `<div class="card idea ${v.m > 0 ? 'up' : 'dn'}"><div class="row"><b>${esc(x.s)} · ${SIDE[v.side]}</b><b class="num">${f(a.p, 6)}${chgPart}</b></div>
   ${htfWarningHtml(x, v.side)}
   ${indHtml(a, c.ma)}
   <div style="margin-top:8px">${x.ev.ok.map((t) => `<span class="tag up">${t}</span>`).join(' ')} ${x.ev.bad.map((t) => `<span class="tag dn">${t}</span>`).join(' ')}</div>
-  <div style="margin-top:8px">${row('الاتجاه المرشح', SIDE[v.side], v.m > 0 ? 'up' : 'dn')}${row('سبب الفرصة', x.ev.ok.length + ' شرط متحقق من ' + (x.ev.ok.length + x.ev.bad.length))}${row('دخول استرشادي', f(v.en, 6))}${row('وقف الخسارة', f(v.st, 6), 'dn')}${row('الهدف 1 (1.5R)', f(v.t1, 6), 'up')}${row('الهدف 2 (3R)', f(v.t2, 6), 'up')}${row('R:R', '1 : 3', 'up')}${row('حجم 24س', bfmt(x.v) + ' $')}</div>
-  <div class="row" style="margin-top:8px"><button class="s" data-a="scidea2" data-s="${x.s}">＋ إلى الأفكار</button><button class="s" data-a="sctrade" data-s="${x.s}">＋ إلى الصفقات</button></div></div>`;
+  <div style="margin-top:8px">${row('الاتجاه المرشح', SIDE[v.side], v.m > 0 ? 'up' : 'dn')}${row('سبب الفرصة', x.ev.ok.length + ' شرط متحقق من ' + (x.ev.ok.length + x.ev.bad.length))}${row('دخول استرشادي', f(v.en, 6))}${row('وقف الخسارة', f(v.st, 6), 'dn')}${row('الهدف 1 (1.5R)', f(v.t1, 6), 'up')}${row('الهدف 2 (3R)', f(v.t2, 6), 'up')}${row('المبلغ المقترح (1R = ' + f(v.s1.riskDollar, 2) + '$)', f(v.s1.usd, 2) + ' $ (' + f(v.s1.qty, 4) + ' وحدة)', 'up')}${row('R:R', '1 : 3', 'up')}${row('حجم 24س', bfmt(x.v) + ' $')}</div>
+  <div class="row" style="margin-top:8px"><button class="s" data-a="scidea2" data-s="${x.s}">＋ إلى الأفكار (1R)</button><button class="s" data-a="sctrade" data-s="${x.s}">＋ إلى الصفقات (1R)</button></div></div>`;
 }
 
 function scHtml() {
@@ -2032,12 +2118,12 @@ pages.scanner = () => {
   const ckToggle = (k, t) => `<label class="ck"><input type="checkbox" data-sc="${k}" ${c[k] !== false ? 'checked' : ''}>${t}</label>`;
   const ckCond = (k, t) => `<label class="ck"><input type="checkbox" data-sc="${k}" ${c[k] ? 'checked' : ''}>${t}</label>`;
   const nm = (k, t, st) => `<label>${t}<input data-sc="${k}" type="number" inputmode="decimal" step="${st || 'any'}" value="${c[k] === '' ? '' : c[k]}"></label>`;
-  const singleBox = ui.sc.single ? singleCardHtml(ui.sc.single, ui.sc.single.c) : '<div class="mut" style="margin-top:8px">اكتب رمز عملة (مثل SOLUSDT أو FHEUSDT) واختر أي فريم من 1m إلى 1M واضغط «فحص العملة».</div>';
+  const singleBox = ui.sc.single ? singleCardHtml(ui.sc.single, ui.sc.single.c) : '<div class="mut" style="margin-top:8px">اكتب رمز عملة (مثل SOLUSDT أو PORTALUSDT) واختر أي فريم من 1m إلى 1M واضغط «فحص العملة».</div>';
 
   return `<div class="card">
     <b>فحص عملة منفصلة (كل الفريمات + تنسيق الفريمات)</b>
     <div class="grid" style="margin-top:8px">
-      <label>رمز العملة<input id="sc-sym" value="${esc(ui.sc.sym || '')}" list="pairs" autocapitalize="characters" placeholder="مثال: BTCUSDT أو FHEUSDT"></label>
+      <label>رمز العملة<input id="sc-sym" value="${esc(ui.sc.sym || '')}" list="pairs" autocapitalize="characters" placeholder="مثال: BTCUSDT أو PORTALUSDT"></label>
       <label>فريم الفحص / الدخول<select id="sc-siv">${o(ALL_TFS, c.iv)}</select></label>
       <label>فريم النظرة العليا / الدعوم<select id="sc-shtf">${o(ALL_TFS, c.htf || '4h')}</select></label>
       <label>اتجاه الفحص<select id="sc-sside">${o(['both', 'long', 'short'], c.side, SIDE)}</select></label>
@@ -2127,148 +2213,237 @@ async function loadNews(force) {
 }
 function calBox() {
   const c = ui.cal, ev = c.ev || [], rank = { High: 3, Medium: 2, Low: 1, Holiday: 0 }, minR = c.imp === 'high' ? 3 : c.imp === 'med' ? 2 : 0, day0 = new Date().setHours(0, 0, 0, 0), now = Date.now();
-  const flt = (k, items) => `<div class="seg">${items.map(([v, t]) => `<button class="${c[k] === v ? 'on' : ''}" data-a="calf" data-f="${k}" data-k="${v}">${t}</button>`).join('')}</div>`;
-  const list = ev.filter((e) => (c.cur === 'all' || e.country === c.cur) && (rank[e.impact] ?? 0) >= minR).map((e) => ({ ...e, ts: Date.parse(e.date) })).filter((e) => isFinite(e.ts) && e.ts >= day0).sort((a, b) => a.ts - b.ts);
-  const days = {}; list.forEach((e) => { const k = new Date(e.ts).toLocaleDateString('ar-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long' }); (days[k] = days[k] || []).push(e); });
-  const IMP = { High: ['dn', 'عالية'], Medium: ['warn', 'متوسطة'], Low: ['mut', 'منخفضة'], Holiday: ['mut', 'عطلة'] };
-  const cd = (ts) => { const m = Math.round((ts - now) / 60000); return m <= 0 || m > 1440 ? '' : ' · بعد ' + (m >= 60 ? Math.floor(m / 60) + 'س ' : '') + (m % 60) + 'د'; };
-  const body = Object.entries(days).map(([d, a]) => `<h2>${d}</h2><div class="card">${a.map((e) => { const im = IMP[e.impact] || IMP.Low, ar = calAr(e.title); return `<div class="li" style="opacity:${e.ts < now ? 0.55 : 1}"><div class="num" style="min-width:50px"><b>${new Date(e.ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</b></div><div style="flex:1"><b>${esc(ar || e.title)}</b><div class="mut" style="font-size:12px">${esc(e.country)}${ar ? ' · ' + esc(e.title) : ''}${e.forecast ? ' · متوقع ' + esc(e.forecast) : ''}${e.previous ? ' · سابق ' + esc(e.previous) : ''}${cd(e.ts)}</div></div><span class="tag ${im[0]}">${im[1]}</span></div>`; }).join('')}</div>`).join('');
-  const status = ev.length ? `<div class="mut" style="font-size:12px">المصدر: ForexFactory (عبر faireconomy) · آخر تحديث ${c.t ? hms(c.t) : '-'} · التوقيت حسب جهازك${c.fail ? ' · <span class="warn">تعذر التحديث الآن، يُعرض آخر ما حُفظ</span>' : ''}${c.busy ? ' · جارٍ التحديث...' : ''}</div>` : c.busy ? '<div class="card mut">جارٍ جلب التقويم...</div>' : '<div class="card"><b class="warn">تعذر جلب التقويم تلقائياً</b><p class="mut">قد يحجب المتصفح أو الشبكة الوصول المباشر إلى المصدر. استخدم الروابط أدناه، وسيُحفظ آخر تقويم يُجلب بنجاح لعرضه لاحقاً.</p></div>';
-  return flt('cur', [['USD', 'الدولار USD'], ['all', 'كل العملات']]) + flt('imp', [['high', 'عالية فقط'], ['med', 'متوسطة وأعلى'], ['all', 'الكل']]) + status + (ev.length ? body || '<div class="card mut">لا أحداث مطابقة للفلاتر في الأسبوعين الحاليين.</div>' : '');
+  const flt = (k, items) => `<div class="seg">${items.map(([v, t]) => `<button class="${c[k] === v ? 'on' : ''}" data-a="calflt" data-k="${k}" data-v="${v}">${t}</button>`).join('')}</div>`;
+  const rows = ev.filter((e) => (!c.cur || c.cur === 'USD' ? e.country === 'USD' : e.country === c.cur) && (rank[e.impact] || 0) >= minR && Date.parse(e.date) >= day0).slice(0, 35);
+  const body = c.busy && !ev.length ? '<div class="mut">جارٍ جلب البيانات الاقتصادية...</div>' : !rows.length ? `<div class="mut">${ev.length ? 'لا أحداث مطابقة لهذا التصفية من اليوم فصاعداً.' : 'تعذر الجلب المباشر في متصفحك (قد تُحجب المصادر الخارجية). استخدم الروابط المباشرة بالأسفل.'}</div>` : rows.map((e) => {
+    const dt = new Date(e.date), soon = dt.getTime() >= now && dt.getTime() - now < 36e5, ar = calAr(e.title);
+    const imp = e.impact === 'High' ? '<span class="tag dn">عالي</span>' : e.impact === 'Medium' ? '<span class="tag warn">متوسط</span>' : '<span class="tag">منخفض</span>';
+    return `<div class="li"><div style="flex:1"><b>${esc(e.title)}</b>${ar ? ` <span class="mut">(${ar})</span>` : ''}${soon ? ' <span class="tag up">قريباً</span>' : ''}<div class="mut">${dt.toLocaleDateString('ar')} · ${dt.toLocaleTimeString('ar', { hour: '2-digit', minute: '2-digit' })} · ${esc(e.country)}${e.forecast ? ' · التوقع ' + esc(e.forecast) : ''}${e.previous ? ' · السابق ' + esc(e.previous) : ''}</div></div>${imp}</div>`;
+  }).join('');
+  return `<div class="card"><div class="row"><b>التقويم الاقتصادي</b><button class="s" data-a="calref">تحديث</button></div>${flt('cur', [['USD', 'أمريكي USD'], ['EUR', 'أوروبي EUR'], ['GBP', 'بريطاني GBP'], ['JPY', 'ياباني JPY'], ['ALL', 'الكل']])}${flt('imp', [['high', 'عالي فقط'], ['med', 'متوسط وعالي'], ['all', 'الكل']])}${body}${c.t ? `<div class="mut" style="font-size:11.5px;margin-top:6px">المصدر: ForexFactory · آخر تحديث ${hms(c.t)}</div>` : ''}</div>`;
 }
 function newsBox() {
-  const c = ui.cal; if (!c.news) return c.nbusy ? '<span class="mut">جارٍ التحميل...</span>' : '<span class="mut">تعذر تحميل الأخبار حالياً. استخدم CoinMarketCal من الروابط.</span>';
-  return c.news.map((n) => `<div class="li"><div style="flex:1"><a class="lk" href="${esc(n.u)}" target="_blank" rel="noopener noreferrer"><b>${esc(n.t)}</b></a><div class="mut" style="font-size:12px">${esc(n.s || '')} · ${hms(n.p)} ${new Date(n.p).toLocaleDateString('en-GB')}</div></div></div>`).join('') + `<div class="mut" style="font-size:12px;margin-top:6px">المصدر: CryptoCompare · آخر تحديث ${hms(c.nt)}</div>`;
+  const n = ui.cal.news;
+  return `<div class="card"><div class="row"><b>أخبار السوق</b><span class="mut" style="font-size:11.5px">CryptoCompare</span></div>${!n ? '<div class="mut" style="margin-top:6px">جارٍ تحميل الأخبار...</div>' : n.map((x) => `<div class="li"><div style="flex:1"><a class="lk" href="${esc(x.u)}" target="_blank" rel="noopener">${esc(x.t)}</a><div class="mut">${esc(x.s)} · ${new Date(x.p).toLocaleTimeString('ar', { hour: '2-digit', minute: '2-digit' })}</div></div></div>`).join('')}</div>`;
 }
-const paintCal = () => { const e = $('#calbox'); if (e) e.innerHTML = calBox(); };
-const paintNews = () => { const e = $('#newsbox'); if (e) e.innerHTML = newsBox(); };
-pages.calendar = () => (!LIVE ? needLive() : `<div class="row" style="margin-bottom:6px"><span class="mut">أحداث اقتصادية مؤثرة على الدولار والكريبتو</span><button class="s" data-a="calref">تحديث</button></div><div id="calbox">${calBox()}</div><h2 style="margin-top:14px">أخبار السوق</h2><div class="card" id="newsbox">${newsBox()}</div><h2>مصادر موثوقة</h2><div class="card"><div class="lks">${CAL_LINKS.map((l) => `<a class="lk" href="${l[1]}" target="_blank" rel="noopener noreferrer">${l[0]} ›</a>`).join('')}</div></div><div class="mut">للمعلومة فقط وليست نصيحة استثمارية. تواريخ الأحداث قد تتغير، تحقق من المصدر.</div>`);
-function calInit() { loadCal(); loadNews(); }
-
+const paintCal = () => { const e = $('#cal-ev'); if (e) e.innerHTML = calBox(); };
+const paintNews = () => { const e = $('#cal-nw'); if (e) e.innerHTML = newsBox(); };
+pages.calendar = () => (!LIVE ? needLive() : `<div id="cal-ev">${calBox()}</div><div id="cal-nw">${newsBox()}</div><div class="card"><b>مصادر وتقويمات مباشرة</b><div class="mut" style="margin-bottom:8px">بيانات الكريبتو تعمل على مدار الساعة؛ أما القرارات الاقتصادية فتؤثر في التذبذب وقت صدورها.</div><div class="lks">${CAL_LINKS.map(([t, u]) => `<a class="s lk" href="${u}" target="_blank" rel="noopener">${t} ↗</a>`).join('')}</div></div>`);
+const calInit = () => { loadCal(); loadNews(); };
 Object.assign(act, {
+  glref() { ui.gl = null; ui.uni = null; ui.glF = 0; loadGlobal(true); },
+  calflt(d) { ui.cal[d.k] = d.v; paintCal(); },
+  calref() { ui.cal.t = 0; loadCal(true); loadNews(true); },
+  mvtab(d) { ui.mv = d.k; $('#mv').innerHTML = mvHtml(); if (d.k === 'rsi') rsiRun(); },
+  scpre(d) {
+    const c = scCfg(), p = SC_PRE[d.k];
+    if (p) {
+      Object.assign(c, p);
+    } else {
+      c.style = 'custom';
+    }
+    scSave();
+    render();
+  },
+  wchart(d) { ui.ch.s = d.s; ui.page = 'charts'; render(); scrollTo(0, 0); },
   async scansingle() {
-    if (!LIVE || ui.sc.sbusy) return;
-    const rawSym = ($('#sc-sym') ? $('#sc-sym').value : ui.sc.sym || 'BTCUSDT').trim().toUpperCase();
-    const err = $('#sc-serr'), box = $('#sc-single');
-    if (err) err.textContent = '';
-    if (!okSym(rawSym)) { if (err) err.textContent = 'رمز غير صالح، مثال: BTCUSDT أو SOLUSDT'; return; }
+    const rawSym = ($('#sc-sym') ? $('#sc-sym').value : (ui.sc.sym || '')).trim().toUpperCase();
+    const errEl = $('#sc-serr'); if (errEl) errEl.textContent = '';
+    if (!okSym(rawSym)) { if (errEl) errEl.textContent = 'أدخل رمز عملة صحيح مثل BTCUSDT أو SOLUSDT'; return; }
+    const iv = ($('#sc-siv') ? $('#sc-siv').value : scCfg().iv) || '1h';
+    const htfIv = ($('#sc-shtf') ? $('#sc-shtf').value : scCfg().htf) || '4h';
+    const sideChoice = ($('#sc-sside') ? $('#sc-sside').value : scCfg().side) || 'both';
+    const c = { ...scCfg(), iv, htf: htfIv, side: sideChoice };
+    scCfg().iv = iv; scCfg().htf = htfIv; scCfg().side = sideChoice; scSave();
     ui.sc.sym = rawSym;
-    const baseCfg = scCfg();
-    const iv = ($('#sc-siv') ? $('#sc-siv').value : baseCfg.iv);
-    const htfIv = ($('#sc-shtf') ? $('#sc-shtf').value : (baseCfg.htf || '4h'));
-    const sideVal = ($('#sc-sside') ? $('#sc-sside').value : baseCfg.side);
-    const c = { ...baseCfg, iv, htf: htfIv, side: sideVal };
-    ui.sc.sbusy = true;
-    if (box) box.innerHTML = `<div class="mut" style="margin-top:8px">جارٍ فحص ${esc(rawSym)} على ${esc(iv)} وتنسيقه مع ${esc(htfIv)}...</div>`;
+    const box = $('#sc-single');
+    if (box) box.innerHTML = '<div class="mut" style="margin-top:8px">جارٍ فحص ' + esc(rawSym) + ' على فريم ' + esc(iv) + ' والنظرة العليا ' + esc(htfIv) + '...</div>';
     try {
-      const [kk, htfK] = await Promise.all([
-        getK(rawSym, iv, 300),
-        htfIv !== iv ? getK(rawSym, htfIv, 160).catch(() => null) : Promise.resolve(null)
-      ]);
-      if (!kk || kk.length < 20) throw new Error('insufficient candles');
-      const a = indAll(kk);
-      const pvSource = (htfK && htfK.length >= 25) ? htfK.slice(-100) : kk.slice(-120);
-      const pv = pivots(pvSource);
-      const resLevel = Math.min(...pv.hs.filter((x) => x > a.p), Infinity);
-      const supLevel = Math.max(...pv.ls.filter((x) => x < a.p), -Infinity);
-      const htfInfo = (htfK && htfK.length >= 55) ? analyze(htfK.slice(-120)) : null;
       const u = await loadUniverse();
-      const mRow = u && u.rows ? u.rows.find((r) => r.s === rawSym) : null;
-      const px = mRow ? mRow.p : (ui.prices[rawSym] || a.p);
-      const chg24 = mRow ? mRow.c : ((kk[kk.length - 1].c - kk[Math.max(0, kk.length - 25)].o) / (kk[Math.max(0, kk.length - 25)].o || 1)) * 100;
-      const vol24 = mRow ? mRow.v : null;
-      const item = { s: rawSym, p: px, c: chg24, v: vol24, a: { ...a, p: px }, htf: htfInfo, htfIv, sup: supLevel, res: resLevel, t: Date.now(), c };
+      const mRow = u && u.rows ? u.rows.find((x) => x.s === rawSym) : null;
+      const kk = await getK(rawSym, iv, 300);
+      if (!kk || kk.length < 25) throw new Error('شموع غير كافية');
+      const a = indAll(kk);
+      const px = (mRow && mRow.p > 0) ? mRow.p : (ui.prices[rawSym] > 0 ? ui.prices[rawSym] : a.p);
+      a.p = px;
+      a.distE50Pct = a.e50 ? ((px - a.e50) / a.e50) * 100 : null;
+      a.distE200Pct = a.e200 ? ((px - a.e200) / a.e200) * 100 : null;
+      a.distS50Pct = a.s50 ? ((px - a.s50) / a.s50) * 100 : null;
+      a.distS200Pct = a.s200 ? ((px - a.s200) / a.s200) * 100 : null;
+      const pv = pivots(kk.slice(-120));
+      let htfInfo = null;
+      try {
+        const hk = await getK(rawSym, htfIv, 120);
+        if (hk && hk.length >= 25) {
+          const ha = indAll(hk);
+          const hE20 = ema(hk.map((x) => x.c), 20);
+          const hE50 = ema(hk.map((x) => x.c), 50);
+          const li = hk.length - 1;
+          htfInfo = {
+            atr: ha.atr,
+            trend: (hE20[li] != null && hE50[li] != null) ? (hE20[li] >= hE50[li] ? 'up' : 'down') : (px >= (ha.e50 || px) ? 'up' : 'down')
+          };
+        }
+      } catch (e) {}
+      const item = {
+        s: rawSym,
+        p: px,
+        c: mRow ? mRow.c : NaN,
+        v: mRow ? mRow.v : null,
+        a,
+        htf: htfInfo,
+        htfIv,
+        sup: Math.max(...pv.ls.filter((x) => x < px), -Infinity),
+        res: Math.min(...pv.hs.filter((x) => x > px), Infinity),
+        t: Date.now(),
+        cCfg: c
+      };
       item.ev = evalCond(item, c);
-      ui.sc.single = item;
       ui.sc.map = ui.sc.map || {};
       ui.sc.map[rawSym] = item;
-      if (box) box.innerHTML = singleCardHtml(item, c);
+      ui.sc.single = { ...item, c };
+      if (box) box.innerHTML = singleCardHtml(ui.sc.single, c);
     } catch (e) {
-      if (box) box.innerHTML = `<div class="err" style="margin-top:8px">تعذر جلب بيانات ${esc(rawSym)}. تأكد من كتابة الرمز الصحيح (مثل BTCUSDT) ومن الاتصال بالإنترنت.</div>`;
-    } finally {
-      ui.sc.sbusy = false;
+      if (box) box.innerHTML = `<div class="err" style="margin-top:8px">تعذر فحص ${esc(rawSym)} على الفريم ${esc(iv)}. تحقق من صحة الرمز أو جرّب فريم آخر.</div>`;
     }
   },
-  scpre(d) { Object.assign(scCfg(), SC_PRE[d.k]); scSave(); render(); },
   async scan() {
-    if (!LIVE || ui.sc.busy) return; ui.sc.busy = true;
-    const c = { ...scCfg() }, pr = $('#sc-prog'), out = $('#sc'); if (pr) pr.textContent = 'جارٍ تحميل قائمة العملات...';
-    const qSym = ($('#sc-qsym') ? $('#sc-qsym').value : ui.sc.qSym || '').trim().toUpperCase();
-    ui.sc.qSym = qSym;
-    try {
-      const u = await loadUniverse(); if (!u) { if (pr) pr.textContent = 'تعذر الاتصال بالسوق.'; return; }
-      let top = [];
-      if (qSym) {
-        const matched = u.rows.filter((x) => x.s === qSym || x.s.includes(qSym));
-        top = matched.length ? matched.slice(0, 20) : [{ s: qSym, p: ui.prices[qSym] || 0, c: 0, v: 0 }];
-      } else {
-        top = u.rows.filter((x) => x.v >= (c.mv || 0) * 1e6).sort((a, b) => b.v - a.v).slice(0, c.n || 100);
-      }
-      if (!top.length) { if (pr) pr.textContent = 'لا توجد عملة تطابق فلتر السيولة أو الرمز المدخل.'; return; }
-      const raw = await scanSyms(top, c.iv, (d, t) => { if (pr) pr.textContent = `جارٍ فحص ${d} من ${t} عملة على ${c.iv}...`; });
-      const items = raw.map((x) => ({ ...x, htfIv: c.htf || '4h' }));
-      items.forEach((x) => { x.ev = evalCond(x, c); });
-      const candidates = items.filter((x) => x.ev.pass || (x.ev.bad.length === 1 && x.ev.ok.length)).slice(0, 25);
-      await Promise.all(candidates.map(async (x) => {
-        try {
-          if ((c.htf || '4h') !== c.iv) {
-            const hk = await getK(x.s, c.htf || '4h', 140);
-            if (hk && hk.length >= 55) {
-              x.htf = analyze(hk.slice(-110));
-              const pv = pivots(hk.slice(-90));
-              x.res = Math.min(...pv.hs.filter((v) => v > x.a.p), Infinity);
-              x.sup = Math.max(...pv.ls.filter((v) => v < x.a.p), -Infinity);
-            }
-          }
-        } catch (e) {}
-      }));
-      ui.sc.res = { c, t: Date.now(), src: u.src, total: top.length, got: items.length, qSym, items };
-      if (pr) pr.textContent = ''; if (out) out.innerHTML = scHtml();
-    } finally { ui.sc.busy = false; }
+    if (ui.sc.busy) return; ui.sc.busy = 1;
+    const c = scCfg(), prog = $('#sc-prog'), qRaw = ($('#sc-qsym') ? $('#sc-qsym').value : (ui.sc.qSym || '')).trim().toUpperCase();
+    ui.sc.qSym = qRaw;
+    if (prog) prog.textContent = 'جارٍ تحميل قائمة السوق...';
+    const u = await loadUniverse(); if (!u) { ui.sc.busy = 0; if (prog) prog.textContent = 'تعذر تحميل قائمة العملات. قد يكون الاتصال محجوباً.'; return; }
+    let list = [];
+    if (qRaw) {
+      const cleanQ = okSym(qRaw) ? qRaw : (okSym(qRaw + 'USDT') ? qRaw + 'USDT' : qRaw);
+      const found = u.rows.find((x) => x.s === cleanQ);
+      list = [found || { s: cleanQ, p: ui.prices[cleanQ] || 0, c: 0, v: 0 }];
+    } else {
+      list = u.rows.filter((x) => x.v >= (c.mv || 5) * 1e6).sort((a, b) => b.v - a.v).slice(0, c.n || 60);
+    }
+    const items = await scanSyms(list, c.iv, (d, t) => { if (prog) prog.textContent = `جارٍ الفحص ${d} من ${t}...`; });
+    const htfIv = c.htf || '4h';
+    for (const it of items) {
+      const kk = await getK(it.s, c.iv, 120);
+      const pv = pivots(kk);
+      it.sup = Math.max(...pv.ls.filter((x) => x < it.a.p), -Infinity);
+      it.res = Math.min(...pv.hs.filter((x) => x > it.a.p), Infinity);
+      it.htfIv = htfIv;
+      try {
+        const hk = await getK(it.s, htfIv, 80);
+        if (hk && hk.length >= 20) {
+          const ha = indAll(hk);
+          const hE20 = ema(hk.map((x) => x.c), 20);
+          const hE50 = ema(hk.map((x) => x.c), 50);
+          const li = hk.length - 1;
+          it.htf = { atr: ha.atr, trend: (hE20[li] != null && hE50[li] != null) ? (hE20[li] >= hE50[li] ? 'up' : 'down') : 'up' };
+        }
+      } catch (e) {}
+      it.ev = evalCond(it, c);
+    }
+    ui.sc.res = { c: { ...c }, t: Date.now(), src: u.src, got: items.length, total: list.length, items, qSym: qRaw };
+    ui.sc.busy = 0; if (prog) prog.textContent = ''; const box = $('#sc'); if (box) box.innerHTML = scHtml();
   },
   scidea2(d) {
-    const x = (ui.sc.map || {})[d.s]; if (!x) return;
-    const c = x.c || scCfg(), v = scLevels(x, c, x.ev && x.ev.side);
-    openIdea({ symbol: x.s, tf: c.iv, side: v.side, sizeMode: 'qty', entry: pr6(v.en), stop: pr6(v.st), tps: [pr6(v.t1), pr6(v.t2)], reason: x.ev.ok.join(' · ') });
+    const x = ui.sc.map && ui.sc.map[d.s]; if (!x) return;
+    const v = scLevels(x, (ui.sc.res && ui.sc.res.c) || scCfg(), x.ev && x.ev.side);
+    const now = Date.now();
+    const s1 = v.s1;
+    const newId = nid();
+    const newIdea = {
+      id: newId,
+      kind: 'idea',
+      symbol: x.s,
+      tf: (ui.sc.res && ui.sc.res.c && ui.sc.res.c.iv) || '1h',
+      side: v.side,
+      status: 'pending',
+      tpi: 0,
+      trailingStop: pr6(v.st),
+      entry: pr6(v.en),
+      stop: pr6(v.st),
+      tps: [pr6(v.t1), pr6(v.t2)],
+      sizeMode: 'usd',
+      usd: +s1.usd.toFixed(2),
+      qty: +s1.qty.toFixed(6),
+      strategy: 'ماسح الفرص (' + (STYLE_LABEL[scCfg().style] || scCfg().style) + ')',
+      reason: (x.ev && x.ev.ok ? x.ev.ok.join(' · ') : '') + ' | 1R = ' + f(s1.riskDollar, 2) + '$',
+      note: `مقترح تلقائي 1R (${f(s1.riskDollar, 2)}$): مبلغ ${f(s1.usd, 2)}$ (${f(s1.qty, 4)} وحدة) · ${x.ev && x.ev.ok ? x.ev.ok.join(' · ') : ''}`,
+      events: [{ type: 'from_scanner', label: `إضافة من الماسح بمقترح 1R (${f(s1.usd, 2)}$)`, price: pr6(v.en), at: now }],
+      at: now
+    };
+    S.ideas.unshift(newIdea);
+    sendTelegramAlert(formatIdeaBriefAlert('إضافة فكرة جديدة من الماسح (مقترح 1R)', newIdea, `المبلغ المقترح: <code>${f(s1.usd, 2)}$</code> (${f(s1.qty, 4)} وحدة) = <code>${f(s1.riskDollar, 2)}$</code> مخاطرة 1R`, now), `sc_idea_${newId}`);
+    persist('add_idea_scanner');
+    go(() => { ui.tab = 'ideas'; ui.page = null; }, false);
+    notify(`تمت إضافة ${x.s} للأفكار بمقترح 1R = ${f(s1.usd, 2)}$`);
   },
   sctrade(d) {
-    const x = (ui.sc.map || {})[d.s]; if (!x) return;
-    const c = x.c || scCfg(), v = scLevels(x, c, x.ev && x.ev.side), now = Date.now();
-    openSheet({ symbol: x.s, tf: c.iv, side: v.side, status: 'pending', sizeMode: 'qty', entry: pr6(v.en), stop: pr6(v.st), tps: [pr6(v.t1), pr6(v.t2)], tpShares: [50, 50], remFactor: 1, realizedPartial: 0, tpi: 0, reason: x.ev.ok.join(' · '), fees: 0, openedAt: now, updatedAt: now, events: [{ type: 'from_scanner', label: 'إنشاء من ماسح الفرص', price: pr6(v.en), at: now }] });
+    const x = ui.sc.map && ui.sc.map[d.s]; if (!x) return;
+    const v = scLevels(x, (ui.sc.res && ui.sc.res.c) || scCfg(), x.ev && x.ev.side);
+    const s1 = v.s1;
+    const now = Date.now();
+    openSheet({
+      symbol: x.s,
+      tf: (ui.sc.res && ui.sc.res.c && ui.sc.res.c.iv) || '1h',
+      side: v.side,
+      status: 'open',
+      sizeMode: 'usd',
+      entry: pr6(v.en),
+      stop: pr6(v.st),
+      tps: [pr6(v.t1), pr6(v.t2)],
+      tpShares: [50, 50],
+      remFactor: 1,
+      realizedPartial: 0,
+      tpi: 0,
+      usd: +s1.usd.toFixed(2),
+      qty: +s1.qty.toFixed(6),
+      strategy: 'ماسح الفرص (' + (STYLE_LABEL[scCfg().style] || scCfg().style) + ')',
+      reason: (x.ev && x.ev.ok ? x.ev.ok.join(' · ') : '') + ' | 1R = ' + f(s1.riskDollar, 2) + '$',
+      notes: `مقترح 1R = ${f(s1.riskDollar, 2)}$ (${f(s1.usd, 2)}$)`,
+      fees: 0,
+      openedAt: now,
+      updatedAt: now,
+      events: [{ type: 'from_scanner_trade', label: `إعداد صفقة من الماسح بمقترح 1R (${f(s1.usd, 2)}$)`, price: pr6(v.en), at: now }]
+    });
   },
-  mvtab(d) { ui.mv = d.k; render(); },
-  glref() { loadGlobal(true); },
-  calf(d) { ui.cal[d.f] = d.k; paintCal(); },
-  calref() { loadCal(true); loadNews(true); },
-  wchart(d) { ui.ch.s = d.s; ui.page = 'charts'; render(); scrollTo(0, 0); },
 });
-const scUpd = (e) => { const k = e.target.dataset && e.target.dataset.sc; if (!k) return; const c = scCfg(); c[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.tagName === 'SELECT' ? (/^\d+$/.test(e.target.value) ? +e.target.value : e.target.value) : (e.target.value === '' ? '' : num(e.target.value)); scSave(); if (k === 'side') render(); };
-document.addEventListener('input', scUpd);
-document.addEventListener('change', (e) => { scUpd(e); if (e.target.id === 'mv-i') { ui.mvI = e.target.value; rsiRun(); } });
+document.addEventListener('change', (e) => {
+  const t = e.target, k = t.dataset && t.dataset.sc;
+  if (k) {
+    const c = scCfg();
+    c[k] = t.type === 'checkbox' ? t.checked : (t.type === 'number' ? (t.value === '' ? '' : num(t.value)) : t.value);
+    if (['iv', 'htf', 'side', 'ma', 'n', 'rmin', 'rmax', 'macdMode', 'vmin', 'chg', 'maxStretchPct', 'mv', 'c50', 'c200', 'cx', 'use50', 'useRsi', 'useMacd', 'useVol', 'useChg', 'useStretch'].includes(k)) {
+      c.style = 'custom';
+    }
+    scSave();
+    if (['side', 'ma', 'c50', 'c200', 'cx', 'use50', 'useRsi', 'useMacd', 'useVol', 'useChg', 'useStretch'].includes(k)) render();
+  }
+  if (t.id === 'mv-i') { ui.mvI = t.value; $('#mv').innerHTML = mvHtml(); if (ui.mv === 'rsi') rsiRun(); }
+});
+document.addEventListener('input', (e) => {
+  const t = e.target;
+  if (t.id === 'sc-sym') ui.sc.sym = t.value.trim().toUpperCase();
+  if (t.id === 'sc-qsym') ui.sc.qSym = t.value.trim().toUpperCase();
+});
 
-const _st = stats;
-stats = function (paper = false) {
-  const s = _st(paper), dep = paper ? 0 : (S.cap || []).reduce((a, x) => a + (x.type === 'dep' ? x.amt : -x.amt), 0);
-  return { ...s, dep, bal: (paper ? S.set.balance : dep) + s.P.net };
-};
 const sheetTop = (t) => `<div class="sbar"><button class="s back" data-a="cancel" aria-label="رجوع">→ رجوع</button><h1>${t}</h1></div>`;
-function showSheet(s) { ui.sy = window.scrollY; s.hidden = false; s.scrollTop = 0; history.pushState({ sh: 1 }, ''); }
-function closeSheet(fn) { $('#sheet').hidden = true; form = null; ui.ideaForm = null; if (fn) fn(); window.scrollTo(0, ui.sy || 0); }
-function go(fn, push = true) { if (push) history.pushState({ p: ui.page, t: ui.tab }, ''); fn(); render(); scrollTo(0, 0); }
-const _ab = act.back, _ao = act.open, _at = act.tab, _ac = act.cancel;
-act.back = () => go(() => _ab());
-act.open = (d) => go(() => _ao(d));
-act.tab = (d) => { const same = !ui.page && ui.tab === d.k; go(() => _at(d), !same); };
-act.cancel = () => { if (history.state && history.state.sh) history.back(); else closeSheet(); };
-window.addEventListener('popstate', () => { const s = $('#sheet'); if (!s.hidden) { closeSheet(); return; } if (ui.page) { ui.page = null; render(); } });
+function showSheet(s) { s.hidden = false; s.scrollTop = 0; history.pushState({ sheet: 1 }, ''); }
+function closeSheet(after) { form = null; ui.ideaForm = null; const s = $('#sheet'); if (s && !s.hidden) { s.hidden = true; if (history.state && history.state.sheet) { ui.afterPop = after || null; history.back(); return; } } if (after) after(); }
+function go(fn, push = true) { fn(); render(); scrollTo(0, 0); if (push) history.pushState({ nav: 1 }, ''); }
+const _tab = act.tab, _open = act.open, _back = act.back, _cancel = act.cancel;
+act.tab = (d) => go(() => _tab(d));
+act.open = (d) => go(() => _open(d));
+act.back = () => { if (history.state && history.state.nav) history.back(); else go(() => _back(), false); };
+act.cancel = () => closeSheet(() => render());
+window.addEventListener('popstate', () => {
+  const s = $('#sheet'); if (s && !s.hidden) { form = null; ui.ideaForm = null; s.hidden = true; render(); if (ui.afterPop) { const fn = ui.afterPop; ui.afterPop = null; fn(); } return; }
+  if (ui.page) { ui.page = null; render(); }
+});
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.__inst = e; });
+if (LIVE && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 applyTheme(); render();
-if (LIVE) {
-  tick(); setInterval(tick, 5000); setInterval(() => { if (ui.tab === 'home' && !ui.page) loadGlobal(); }, 180000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
-  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.__inst = e; if (ui.tab === 'me' && !ui.page) render(); });
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
-}
+if (LIVE) { tick(true); setInterval(tick, 5000); addEventListener('focus', () => tick(true)); document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(true); }); }
 </script>
 </body>
 </html>
