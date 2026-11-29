@@ -105,6 +105,7 @@ a.lk{color:var(--ac);text-decoration:none}a.lk:hover{text-decoration:underline}
 .lks{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:6px}
 .evlog{margin-top:8px;padding-top:8px;border-top:1px dashed var(--bd);font-size:12px}
 .evlog div{margin-top:3px}
+.tp-row{display:grid;grid-template-columns:1fr 90px;gap:6px;align-items:end;margin-top:6px}
 </style>
 </head>
 <body>
@@ -122,6 +123,18 @@ const tgSentKeys = new Set();
 function accountLabel() {
   const nm = (S && S.set && S.set.name) ? String(S.set.name).trim() : '';
   return nm || 'الجنرال الرقمي';
+}
+
+function fmtDateTime(ts) {
+  const d = new Date(ts || Date.now());
+  const datePart = d.toLocaleDateString('ar-u-nu-latn', { year: 'numeric', month: '2-digit', day: '2-digit' });
+  const timePart = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return `${datePart} — ${timePart}`;
+}
+
+function currentPriceFor(sym) {
+  const p = (typeof ui !== 'undefined' && ui.prices) ? ui.prices[sym] : null;
+  return (p > 0 && isFinite(p)) ? p : null;
 }
 
 function sendTelegramAlert(message, dedupKey) {
@@ -151,67 +164,166 @@ const num = (v) => (v === '' || v == null ? NaN : parseFloat(v));
 const SIDE = { long: 'شراء', short: 'بيع', both: 'الكل' };
 const STAT = { pending: 'معلقة', open: 'مفتوحة', closed: 'مغلقة' };
 const ISTAT = { pending: 'معلقة', active: 'نشطة', trailing: 'وقف متحرك', target: 'تحقق الهدف', stopped: 'ضرب الوقف', expired: 'انتهت' };
+const STYLE_LABEL = { scalping: 'مضاربة سريعة (Scalping)', swing: 'متوسط المدى (Swing)', position: 'مدى طويل (Long-Term)', custom: 'مخصص (Custom)' };
 
 let S = { trades: [], ideas: [], set: { theme: 'dark', balance: 1000, name: 'الجنرال الرقمي', bgUrl: '', bgData: '' } };
 try { const l = JSON.parse(localStorage.getItem('tic_s') || '{}'); S = Object.assign(S, l); } catch (e) {}
 let dbDoc = null, timer = null, synced = false;
 
 const dir = (t) => (t.side === 'long' ? 1 : -1);
+
+function normalizeTpShares(t) {
+  const tps = Array.isArray(t.tps) ? t.tps : [];
+  if (!tps.length) return [];
+  let shares = Array.isArray(t.tpShares) ? t.tpShares.map((x) => Math.max(0, Number(x) || 0)) : [];
+  if (shares.length !== tps.length) {
+    if (tps.length === 1) shares = [100];
+    else if (tps.length === 2) shares = [50, 50];
+    else {
+      const each = +(100 / tps.length).toFixed(2);
+      shares = tps.map((_, i) => (i === tps.length - 1 ? +(100 - each * (tps.length - 1)).toFixed(2) : each));
+    }
+  }
+  return shares;
+}
+
 function calc(t) {
-  const qty = t.sizeMode === 'usd' ? t.usd / t.entry : t.qty, usd = qty * t.entry, dist = Math.abs(t.entry - t.stop), risk = dist * qty;
+  const totalQty = t.sizeMode === 'usd' ? t.usd / t.entry : t.qty;
+  const remFactor = t.remFactor != null ? Math.max(0, Math.min(1, t.remFactor)) : 1;
+  const qty = totalQty * remFactor;
+  const usd = totalQty * t.entry;
+  const dist = Math.abs(t.entry - t.stop);
+  const risk = dist * totalQty;
   const rrs = (t.tps || []).map((p) => Math.abs(p - t.entry) / dist);
+  const realizedPartial = Number(t.realizedPartial || 0);
   let pnl = null, r = null;
-  if (t.exit != null) { pnl = dir(t) * (t.exit - t.entry) * qty - (t.fees || 0); r = risk ? pnl / risk : null; }
-  return { qty, usd, risk, rrs, pnl, r };
+  if (t.exit != null) {
+    pnl = realizedPartial + dir(t) * (t.exit - t.entry) * qty - (t.fees || 0);
+    r = risk ? pnl / risk : null;
+  }
+  return { totalQty, qty, remFactor, usd, risk, rrs, realizedPartial, pnl, r };
+}
+
+function floatingMetrics(t) {
+  const px = currentPriceFor(t.symbol);
+  if (!(px > 0) || !(t.entry > 0)) return null;
+  const c = calc(t);
+  const diff = dir(t) * (px - t.entry);
+  const unrealized = diff * c.qty - (t.fees || 0);
+  const totalPnl = (c.realizedPartial || 0) + unrealized;
+  const activeNotional = Math.max(c.qty * t.entry, 1e-9);
+  const pct = (unrealized / activeNotional) * 100;
+  const r = c.risk > 0 ? totalPnl / c.risk : null;
+  return { px, diff, unrealized, totalPnl, pct, r };
 }
 
 function formatTradeDetailsAlert(title, t, extraLine = '') {
   const c = calc(t);
+  const shares = normalizeTpShares(t);
   const tpsText = (t.tps && t.tps.length)
-    ? t.tps.map((p, idx) => `TP${idx + 1}: <code>${f(p, 6)}</code> (${f(c.rrs[idx], 1)}R)`).join(' | ')
+    ? t.tps.map((p, idx) => `TP${idx + 1}: <code>${f(p, 6)}</code> (${f(shares[idx], 0)}% · ${f(c.rrs[idx], 1)}R)`).join('\n   ')
     : 'غير محدد';
+  const curPx = currentPriceFor(t.symbol) ?? t.lastPx ?? null;
+  const fl = t.status === 'open' ? floatingMetrics(t) : null;
+  const createdAtStr = fmtDateTime(t.openedAt || Date.now());
+  const eventAtStr = fmtDateTime(t.updatedAt || t.closedAt || Date.now());
+
   const lines = [
-    `📌 <b>${title} [تنبيه صفقة — وليس فكرة]</b>`,
-    `الحساب: <b>${esc(accountLabel())}</b>`,
-    `العملة: <code>${esc(t.symbol)}</code> (${esc(t.tf || '-')})`,
-    `الاتجاه: <b>${SIDE[t.side] || t.side}</b> | الحالة: <b>${STAT[t.status] || t.status}</b>`,
-    `سعر الدخول: <code>${f(t.entry, 6)}</code>`,
-    `وقف الخسارة: <code>${f(t.stop, 6)}</code>`,
-    `الأهداف: ${tpsText}`,
-    `الكمية: <code>${f(c.qty, 6)}</code> | القيمة: <code>${f(c.usd, 2)}$</code>`,
-    `مبلغ المخاطرة: <code>${f(c.risk, 2)}$</code> | الرسوم: <code>${f(t.fees || 0, 2)}$</code>`
+    `📌 <b>${title}</b>`,
+    `<i>[تنبيه صفقة — وليس فكرة]</i>`,
+    ``,
+    `👤 <b>الحساب:</b> <code>${esc(accountLabel())}</code>`,
+    `🪙 <b>العملة:</b> <code>${esc(t.symbol)}</code> ⏱️ <b>الفريم:</b> <code>${esc(t.tf || '-')}</code>`,
+    `🧭 <b>الاتجاه:</b> <b>${SIDE[t.side] || t.side}</b> | 📊 <b>الحالة:</b> <b>${STAT[t.status] || t.status}</b>`,
+    ``,
+    `💵 <b>السعر الحالي:</b> ${curPx != null ? `<code>${f(curPx, 6)}</code>` : '<i>غير متاح حالياً</i>'}`,
+    `🎯 <b>سعر الدخول:</b> <code>${f(t.entry, 6)}</code>`,
+    `🛑 <b>وقف الخسارة:</b> <code>${f(t.stop, 6)}</code>`,
+    `🏁 <b>الأهداف:</b>\n   ${tpsText}`,
+    ``,
+    `📦 <b>الكمية الكلية:</b> <code>${f(c.totalQty, 6)}</code>${c.remFactor < 1 && t.status !== 'closed' ? ` | <b>المتبقي:</b> <code>${f(c.qty, 6)}</code> (${f(c.remFactor * 100, 0)}%)` : ''}`,
+    `💰 <b>القيمة:</b> <code>${f(c.usd, 2)}$</code> | ⚠️ <b>المخاطرة:</b> <code>${f(c.risk, 2)}$</code> | 🧾 <b>الرسوم:</b> <code>${f(t.fees || 0, 2)}$</code>`
   ];
-  if (t.exit != null && isFinite(t.exit)) {
-    lines.push(`سعر الخروج: <code>${f(t.exit, 6)}</code>`);
-    lines.push(`الربح/الخسارة الصافي: <b>${(c.pnl > 0 ? '+' : '') + f(c.pnl, 2)}$</b> (${(c.r > 0 ? '+' : '') + f(c.r, 2)}R)`);
+
+  if (t.status === 'open') {
+    if (fl) {
+      const sign = fl.totalPnl > 0 ? '+' : '';
+      lines.push(
+        ``,
+        `📈 <b>الربح/الخسارة العائمة:</b> <b>${sign}${f(fl.unrealized, 2)}$</b> (${sign}${f(fl.pct, 2)}%)`,
+        `📊 <b>الإجمالي (محقق جزئي + عائم):</b> <b>${sign}${f(fl.totalPnl, 2)}$</b>${fl.r != null ? ` (<code>${sign}${f(fl.r, 2)}R</code>)` : ''}`
+      );
+    } else {
+      lines.push(
+        ``,
+        `📈 <b>الربح/الخسارة العائمة:</b> <i>بانتظار تحديث السعر المباشر</i>`
+      );
+    }
   }
-  if (t.strategy) lines.push(`الاستراتيجية: ${esc(t.strategy)}`);
-  if (t.reason) lines.push(`السبب: ${esc(t.reason)}`);
-  if (t.notes) lines.push(`ملاحظات: ${esc(t.notes)}`);
-  if (extraLine) lines.push(extraLine);
+
+  if (t.exit != null && isFinite(t.exit)) {
+    const sign = (c.pnl || 0) > 0 ? '+' : '';
+    lines.push(
+      ``,
+      `🚪 <b>سعر الخروج:</b> <code>${f(t.exit, 6)}</code>`,
+      `🏆 <b>الربح/الخسارة الصافي:</b> <b>${sign}${f(c.pnl, 2)}$</b> (<code>${sign}${f(c.r, 2)}R</code>)`
+    );
+  }
+
+  if (t.strategy) lines.push(``, `🧠 <b>الاستراتيجية:</b> ${esc(t.strategy)}`);
+  if (t.reason) lines.push(`📝 <b>السبب:</b> ${esc(t.reason)}`);
+  if (t.notes) lines.push(`🗒️ <b>ملاحظات:</b> ${esc(t.notes)}`);
+
+  lines.push(
+    ``,
+    `🗓️ <b>تاريخ تسجيل الصفقة:</b> <code>${esc(createdAtStr)}</code>`,
+    `🕒 <b>تاريخ ووقت هذا التحديث:</b> <code>${esc(eventAtStr)}</code>`
+  );
+
+  if (extraLine) lines.push(``, `🔔 ${extraLine}`);
   return lines.join('\n');
 }
 
-function formatIdeaBriefAlert(title, i, detailLine = '') {
-  const tpBrief = (i.tps && i.tps.length) ? i.tps.map((p, k) => `TP${k + 1}: ${f(p, 6)}`).join('، ') : '-';
+function formatIdeaBriefAlert(title, i, detailLine = '', eventTs = null) {
+  const tpBrief = (i.tps && i.tps.length) ? i.tps.map((p, k) => `TP${k + 1}: <code>${f(p, 6)}</code>`).join(' | ') : 'غير محدد';
+  const curPx = currentPriceFor(i.symbol) ?? i.cur ?? null;
+  const createdStr = fmtDateTime(i.at || Date.now());
+  const nowStr = fmtDateTime(eventTs || Date.now());
+
   const lines = [
-    `💡 <b>${title} [تنبيه فكرة — وليس صفقة]</b>`,
-    `الحساب: <b>${esc(accountLabel())}</b>`,
-    `الفكرة على: <code>${esc(i.symbol)}</code> (${SIDE[i.side] || i.side}) · الحالة: <b>${ISTAT[i.status] || i.status}</b>`,
-    `دخول: <code>${f(i.entry, 6)}</code> · وقف: <code>${f(i.stop, 6)}</code> · أهداف: ${tpBrief}`
+    `💡 <b>${title}</b>`,
+    `<i>[تنبيه فكرة — وليس صفقة]</i>`,
+    ``,
+    `👤 <b>الحساب:</b> <code>${esc(accountLabel())}</code>`,
+    `🪙 <b>العملة:</b> <code>${esc(i.symbol)}</code> | 🧭 <b>الاتجاه:</b> <b>${SIDE[i.side] || i.side}</b>`,
+    `📌 <b>الحالة:</b> <b>${ISTAT[i.status] || i.status}</b>`,
+    ``,
+    `💵 <b>السعر الحالي:</b> ${curPx != null ? `<code>${f(curPx, 6)}</code>` : '<i>غير متاح حالياً</i>'}`,
+    `🎯 <b>الدخول:</b> <code>${f(i.entry, 6)}</code> | 🛑 <b>الوقف:</b> <code>${f(i.stop, 6)}</code>`,
+    `🏁 <b>الأهداف:</b> ${tpBrief}`
   ];
-  if (detailLine) lines.push(detailLine);
+
+  if (detailLine) lines.push(``, `⚡ ${detailLine}`);
+  lines.push(
+    ``,
+    `🗓️ <b>تاريخ تسجيل الفكرة:</b> <code>${esc(createdStr)}</code>`,
+    `🕒 <b>تاريخ ووقت الحالة:</b> <code>${esc(nowStr)}</code>`
+  );
   return lines.join('\n');
 }
 
-function formatPriceLevelAlert(symbol, arrow, dirLabel, level, currentPrice) {
+function formatPriceLevelAlert(symbol, arrow, dirLabel, level, currentPrice, isAdd = false, ts = null) {
+  const dtStr = fmtDateTime(ts || Date.now());
   return [
-    `🔔 <b>[تنبيه وصول سعر إلى منطقة معينة]</b>`,
-    `الحساب: <b>${esc(accountLabel())}</b>`,
-    `العملة: <code>${esc(symbol)}</code> ${arrow}`,
-    `المنطقة / المستوى المستهدف: <code>${f(level, 6)}</code>`,
-    `السعر الحالي: <code>${f(currentPrice, 6)}</code>`,
-    `الاتجاه: ${dirLabel}`
+    isAdd ? `➕ <b>تمت إضافة تنبيه سعر</b>` : `🔔 <b>تنبيه وصول سعر إلى منطقة معينة</b>`,
+    `<i>[تنبيه مستوى سعري]</i>`,
+    ``,
+    `👤 <b>الحساب:</b> <code>${esc(accountLabel())}</code>`,
+    `🪙 <b>العملة:</b> <code>${esc(symbol)}</code> ${arrow}`,
+    `🎯 <b>المنطقة / المستوى المستهدف:</b> <code>${f(level, 6)}</code>`,
+    `💵 <b>السعر الحالي:</b> ${currentPrice > 0 ? `<code>${f(currentPrice, 6)}</code>` : '<i>غير متاح حالياً</i>'}`,
+    `🧭 <b>الاتجاه:</b> ${dirLabel}`,
+    `🕒 <b>التاريخ والوقت:</b> <code>${esc(dtStr)}</code>`
   ].join('\n');
 }
 
@@ -373,7 +485,7 @@ function livePnlOf(t) {
   const px = (typeof ui !== 'undefined' && ui.prices) ? ui.prices[t.symbol] : null;
   if (!(px > 0)) return null;
   const c = calc(t);
-  return dir(t) * (px - t.entry) * c.qty - (t.fees || 0);
+  return (c.realizedPartial || 0) + dir(t) * (px - t.entry) * c.qty - (t.fees || 0);
 }
 function totalFloatingPnl(paper = false) {
   let sumP = 0, has = false;
@@ -447,7 +559,7 @@ const seg = (items, cur, act) => `<div class="seg">${items.map(([k, t]) => `<but
 const DIR = [
   ['خطط صفقة', 'أفكار التداول والحاسبات والمفكرة', [
     ['ideas', '✦', 'أفكار التداول', 'خططك وحالة كل فكرة', 'tab:ideas'],
-    ['scanner', '⌕', 'ماسح الفرص وفحص عملة', 'بحث عن صفقة محددة أو الكل + شراء/بيع/الكل + مسح حتى 100 عملة', 'page:scanner'],
+    ['scanner', '⌕', 'ماسح الفرص وفحص عملة', 'فحص عملة (كل الفريمات + تحذير الاتجاه) وماسح السوق (مضاربة/متوسط/طويل)', 'page:scanner'],
     ['movers', '⇅', 'الرابحون والسيولة وRSI', 'الأكثر نشاطاً وتشبع RSI', 'page:movers'],
     ['advisor', '◉', 'مستشار التداول الذكي', 'تحليل يومياتك ومقترحات التحسين', 'tab:ai'],
     ['charts', '▥', 'الرسوم البيانية', 'شموع مباشرة للعملات', 'page:charts'],
@@ -533,23 +645,26 @@ function ideaCard(i) {
   const c = calc({ ...i, qty: i.qty || 1, sizeMode: 'qty' }), r = ideaR(i), open = ui.open === i.id;
   const hitCount = i.tpi || 0;
   const evs = Array.isArray(i.events) ? i.events : [];
-  const det = open ? `<div style="margin-top:8px">${row('الدخول', f(i.entry, 6))}${row('الوقف', f(i.stop, 6))}${i.trailingStop != null ? row('الوقف المتحرك', f(i.trailingStop, 6), 'ac') : ''}${row('الأهداف', (i.tps || []).map((p, k) => (k < hitCount ? '✓ ' : '') + f(p, 6) + ' (' + f(c.rrs[k], 1) + 'R)').join('، ') || '-')}
+  const det = open ? `<div style="margin-top:8px">${row('تاريخ التسجيل', fmtDateTime(i.at))}${row('الدخول', f(i.entry, 6))}${row('الوقف', f(i.stop, 6))}${i.trailingStop != null ? row('الوقف المتحرك', f(i.trailingStop, 6), 'ac') : ''}${row('الأهداف', (i.tps || []).map((p, k) => (k < hitCount ? '✓ ' : '') + f(p, 6) + ' (' + f(c.rrs[k], 1) + 'R)').join('، ') || '-')}
     ${i.cur != null ? row('السعر المتابع', f(i.cur, 6)) : ''}${i.qty > 0 ? row('الحجم', f(i.qty, 6) + ' وحدة · ' + f(i.usd) + ' $') + row('المخاطرة', f(c.risk) + ' $', 'dn') : ''}${i.strategy ? row('الاستراتيجية', esc(i.strategy)) : ''}
     ${i.reason ? `<div class="mut">${esc(i.reason)}</div>` : ''}${i.note ? `<div class="mut">${esc(i.note)}</div>` : ''}
-    ${evs.length ? `<div class="evlog"><b>سجل الأحداث التلقائي:</b>${evs.slice().reverse().map((ev) => `<div>• ${esc(ev.label)} @ <span class="num">${f(ev.price, 6)}</span> <span class="mut">(${new Date(ev.at).toLocaleTimeString('en-GB')})</span></div>`).join('')}</div>` : ''}
+    ${evs.length ? `<div class="evlog"><b>سجل الأحداث التلقائي (التاريخ والوقت):</b>${evs.slice().reverse().map((ev) => `<div>• ${esc(ev.label)} @ <span class="num">${f(ev.price, 6)}</span> <span class="mut">(${fmtDateTime(ev.at)})</span></div>`).join('')}</div>` : ''}
     <div class="seg">${Object.entries(ISTAT).map(([k, t]) => `<button class="${i.status === k ? 'on' : ''}" data-a="istat" data-id="${i.id}" data-k="${k}">${t}</button>`).join('')}</div>
     <div class="row"><button class="s" data-a="itotrade" data-id="${i.id}">تحويل إلى صفقة</button><button class="s" data-a="iedit" data-id="${i.id}">تعديل</button><button class="s" data-a="idel" data-id="${i.id}">${ui.del === i.id ? 'تأكيد الحذف' : 'حذف'}</button></div></div>` : '';
   return `<div class="card idea ${ICOL[i.status]}"><div class="row"><div class="rbox ${cls(r)}"><b>${r > 0 ? '+' : ''}${f(r)}</b><span class="mut">R</span></div>
-  <div style="flex:1"><b>${esc(i.symbol)} · ${i.side === 'long' ? 'BUY' : 'SELL'}</b><div><span class="tag ${ICOL[i.status]}">${ISTAT[i.status]}</span>${hitCount ? ` <span class="tag up">أهداف محققة: ${hitCount}/${(i.tps || []).length}</span>` : ''} <span class="mut">${esc(i.tf || '')}</span></div></div></div>
+  <div style="flex:1"><b>${esc(i.symbol)} · ${i.side === 'long' ? 'BUY' : 'SELL'}</b><div><span class="tag ${ICOL[i.status]}">${ISTAT[i.status]}</span>${hitCount ? ` <span class="tag up">أهداف محققة: ${hitCount}/${(i.tps || []).length}</span>` : ''} <span class="mut">${esc(i.tf || '')}</span></div><div class="mut" style="font-size:11.5px">${fmtDateTime(i.at)}</div></div></div>
   <div class="mut" style="cursor:pointer" data-a="iopen" data-id="${i.id}">${open ? 'إخفاء التفاصيل ‹' : 'اضغط لعرض فكرة التداول وسجل الأحداث ›'}</div>${det}</div>`;
 }
 function tradesHtml(paper) {
   const tc = tradeCounts(paper);
   const summaryBar = `<div class="card row" style="margin-bottom:10px;flex-wrap:wrap"><span><b>إجمالي الصفقات: <span class="num">${tc.total}</span></b></span><span class="mut">شراء: <b class="up num">${tc.longs}</b> · بيع: <b class="dn num">${tc.shorts}</b> · مفتوحة: <b class="num">${tc.open}</b></span></div>`;
-  const list = S.trades.filter((t) => !!t.paper === !!paper && (ui.filter === 'all' || t.status === ui.filter)).sort((a, b) => b.openedAt - a.openedAt).map((t) => { const c = calc(t);
+  const list = S.trades.filter((t) => !!t.paper === !!paper && (ui.filter === 'all' || t.status === ui.filter)).sort((a, b) => b.openedAt - a.openedAt).map((t) => { const c = calc(t), shares = normalizeTpShares(t);
+    const tevs = Array.isArray(t.events) ? t.events : [];
     return `<div class="card"><div class="row"><b>${esc(t.symbol)} <span class="mut">${esc(t.tf || '')}</span></b><span><span class="tag ${t.side === 'long' ? 'up' : 'dn'}">${SIDE[t.side]}</span> <span class="tag">${STAT[t.status]}</span></span></div>
-    <div class="mut">دخول ${f(t.entry, 6)} · وقف ${f(t.stop, 6)} · ${f(c.qty, 6)} وحدة (${f(c.usd)}$) · مخاطرة ${f(c.risk)}$</div>
-    <div class="mut">أهداف: ${(t.tps || []).map((p, k) => f(p, 6) + ' (' + f(c.rrs[k], 1) + 'R)').join('، ') || '-'}${t.strategy ? ' · ' + esc(t.strategy) : ''}</div>
+    <div class="mut" style="font-size:12px">سُجلت: <span class="num">${fmtDateTime(t.openedAt)}</span>${t.closedAt ? ' · أُغلقت: <span class="num">' + fmtDateTime(t.closedAt) + '</span>' : ''}</div>
+    <div class="mut">دخول ${f(t.entry, 6)} · وقف ${f(t.stop, 6)} · كمية ${f(c.totalQty, 6)} (متبقي ${f(c.qty, 6)}) · قيمة ${f(c.usd)}$ · مخاطرة ${f(c.risk)}$</div>
+    <div class="mut">أهداف: ${(t.tps || []).map((p, k) => f(p, 6) + ' (' + f(shares[k], 0) + '% · ' + f(c.rrs[k], 1) + 'R)').join('، ') || '-'}${t.strategy ? ' · ' + esc(t.strategy) : ''}</div>
+    ${tevs.length ? `<div class="evlog">${tevs.slice(-3).reverse().map((ev) => `<div>• ${esc(ev.label)} @ <span class="num">${f(ev.price, 6)}</span> <span class="mut">(${fmtDateTime(ev.at)})</span></div>`).join('')}</div>` : ''}
     ${t.status !== 'closed' ? `<div class="live" data-lv="${t.id}">${liveHtml(t)}</div>` : ''}${t.status === 'closed' ? `<div class="row"><span class="mut">خروج ${f(t.exit, 6)}</span><span class="big ${cls(c.pnl)}">${f(c.r)}R · ${f(c.pnl)}$</span></div>` : `<div class="row" style="margin-top:8px"><input id="x-${t.id}" type="number" inputmode="decimal" step="any" placeholder="سعر الخروج"><button class="s" data-a="close" data-id="${t.id}">إغلاق</button></div>`}
     <div class="row" style="margin-top:8px"><button class="s" data-a="edit" data-id="${t.id}">تعديل</button><button class="s" data-a="del" data-id="${t.id}">${ui.del === t.id ? 'تأكيد الحذف' : 'حذف'}</button></div></div>`; }).join('');
   return `${summaryBar}<button class="p" style="margin:0 0 10px" data-a="add" data-k="${paper ? 'paper' : ''}">+ صفقة جديدة</button>${seg([['all', 'الكل'], ['open', 'مفتوحة'], ['pending', 'معلقة'], ['closed', 'مغلقة']], ui.filter, 'filter')}${list ? '<div class="cards">' + list + '</div>' : '<div class="card mut">لا توجد صفقات.</div>'}`;
@@ -597,7 +712,7 @@ const pages = {
     ${S.watch.map((w) => `<div class="card"><div class="row"><b>${esc(w.symbol)}</b><span><button class="s" data-a="wchart" data-s="${w.symbol}">مؤشرات</button> <button class="s" data-a="wdel" data-id="${w.id}">حذف</button></span></div><div class="mut">${w.level ? 'مستوى ' + f(w.level, 6) : ''} · السعر <b class="num" data-px="${w.symbol}">-</b> ${esc(w.note)}</div></div>`).join('') || '<div class="card mut">القائمة فارغة.</div>'}<div class="mut">الأسعار تتحدّث تلقائياً كل 5 ثوانٍ عند فتح الصفحة من الرابط العام.</div>`; },
   alerts() { return `<div class="card"><div class="grid"><label>الرمز<input id="al-sym" value="BTCUSDT" autocapitalize="characters"></label><label>السعر المستهدف<input id="al-lv" type="number" inputmode="decimal" step="any"></label></div>
     <label style="margin-top:8px">الاتجاه<select id="al-dir"><option value="up">عند الصعود إلى المستوى</option><option value="down">عند الهبوط إلى المستوى</option></select></label><div class="err" id="al-err"></div><button class="p" data-a="aladd">إضافة تنبيه</button></div>
-    ${S.alerts.map((a) => `<div class="card"><div class="row"><b>${esc(a.symbol)} ${a.dir === 'up' ? '↑' : '↓'} ${f(a.level, 6)} ${a.fired ? '<span class="tag up">أُطلق ✓</span>' : ''}</b><button class="s" data-a="aldel" data-id="${a.id}">حذف</button></div></div>`).join('') || '<div class="card mut">لا تنبيهات.</div>'}<div class="mut">${LIVE ? 'تُفحص الأسعار كل 5 ثوانٍ والتطبيق نشط؛ للإرسال والتطبيق مغلق تماماً يُربط بـ Cloudflare Worker Cron.' : 'تُحفظ هنا وتُفحص عند فتح التطبيق من الرابط العام.'}</div>`; },
+    ${S.alerts.map((a) => `<div class="card"><div class="row"><b>${esc(a.symbol)} ${a.dir === 'up' ? '↑' : '↓'} ${f(a.level, 6)} ${a.fired ? '<span class="tag up">أُطلق ✓</span>' : ''}</b><button class="s" data-a="aldel" data-id="${a.id}">حذف</button></div>${a.at ? `<div class="mut" style="font-size:11.5px">أُضيف: ${fmtDateTime(a.at)}${a.firedAt ? ' · أُطلق: ' + fmtDateTime(a.firedAt) : ''}</div>` : ''}</div>`).join('') || '<div class="card mut">لا تنبيهات.</div>'}<div class="mut">${LIVE ? 'تُفحص الأسعار كل 5 ثوانٍ والتطبيق نشط؛ للإرسال والتطبيق مغلق تماماً يُربط بـ Cloudflare Worker Cron.' : 'تُحفظ هنا وتُفحص عند فتح التطبيق من الرابط العام.'}</div>`; },
   conv() { const c = ui.c, v = c.ca > 0 && c.cp > 0 ? c.ca * c.cp : null; return `<div class="card"><div class="grid"><label>الكمية (عملة)<input data-c="ca" type="number" inputmode="decimal" value="${c.ca ?? ''}"></label><label>السعر (USDT)<input data-c="cp" type="number" inputmode="decimal" value="${c.cp ?? ''}"></label></div><div id="co7" style="margin-top:8px">${v == null ? '<span class="mut">أدخل الكمية والسعر.</span>' : row('القيمة', f(v) + ' USDT') + row('عكسياً: USDT لكل وحدة', f(1 / c.cp, 8))}</div></div><div class="mut">أدخل السعر بنفسك. السعر الحي يأتي مع الخادم.</div>`; },
   capital: () => capitalPageHtml(),
   guard() { const g = S.guard, rows = stats().rows, eq = g.start + stats().P.net, today = rows.filter((x) => dayKey(x.t.closedAt) === dayKey(Date.now())).reduce((a, x) => a + x.pnl, 0);
@@ -605,7 +720,7 @@ const pages = {
     const bar = (t, v, lim, good) => { const p = Math.min(100, (v / lim) * 100); return `<div style="margin-top:10px"><div class="row"><span>${t}</span><b class="${good ? 'up' : p >= 100 ? 'dn' : p >= 80 ? 'dn' : ''}">${f(v)}% من ${f(lim)}%</b></div><div class="bar risk ${good ? 'good' : ''}"><i style="width:${p}%"></i></div></div>`; };
     return `<div class="card"><div class="grid g3"><label>الرصيد الابتدائي<input data-g="start" type="number" inputmode="decimal" value="${g.start}"></label><label>أقصى خسارة يومية %<input data-g="daily" type="number" inputmode="decimal" value="${g.daily}"></label><label>أقصى تراجع كلي %<input data-g="total" type="number" inputmode="decimal" value="${g.total}"></label></div><label style="margin-top:8px">هدف الربح %<input data-g="target" type="number" inputmode="decimal" value="${g.target}"></label></div>
     <div class="card"><div class="row"><b>الرصيد التقديري</b><b class="${cls(eq - g.start)}">${f(eq)} $</b></div>${bar('الخسارة اليومية', dl, g.daily)}${bar('التراجع الكلي', tl, g.total)}${bar('التقدم نحو الهدف', pr, g.target, true)}${dl >= g.daily || tl >= g.total ? '<div class="err">تجاوزت أحد الحدود. أوقف التداول وراجع خطتك.</div>' : ''}</div><div class="mut">الحساب من صفقاتك المغلقة في الدفتر فقط، وقد تختلف قواعد شركتك الممولة في طريقة القياس.</div>`; },
-  idealog: () => S.ideas.length ? S.ideas.slice().sort((a, b) => b.at - a.at).map((i) => `<div class="card row"><span><b>${esc(i.symbol)}</b> ${i.side === 'long' ? 'BUY' : 'SELL'} <span class="tag ${ICOL[i.status]}">${ISTAT[i.status]}</span>${(i.events && i.events.length) ? `<div class="mut">${esc(i.events[i.events.length - 1].label)} @ ${f(i.events[i.events.length - 1].price, 6)}</div>` : ''}<div class="mut">${new Date(i.at).toLocaleDateString('en-GB')}</div></span><b class="${cls(ideaR(i))}">${f(ideaR(i))}R</b></div>`).join('') : '<div class="card mut">لا أفكار بعد.</div>',
+  idealog: () => S.ideas.length ? S.ideas.slice().sort((a, b) => b.at - a.at).map((i) => `<div class="card row"><span><b>${esc(i.symbol)}</b> ${i.side === 'long' ? 'BUY' : 'SELL'} <span class="tag ${ICOL[i.status]}">${ISTAT[i.status]}</span>${(i.events && i.events.length) ? `<div class="mut">${esc(i.events[i.events.length - 1].label)} @ ${f(i.events[i.events.length - 1].price, 6)}</div>` : ''}<div class="mut">${fmtDateTime(i.at)}</div></span><b class="${cls(ideaR(i))}">${f(ideaR(i))}R</b></div>`).join('') : '<div class="card mut">لا أفكار بعد.</div>',
   ideaperf() { const c = S.ideas.filter((i) => ['target', 'stopped'].includes(i.status)); if (!c.length) return '<div class="card mut">تظهر الإحصاءات بعد إغلاق فكرة بتحقق الهدف أو ضرب الوقف.</div>'; const s = sum(c.map(ideaR)); return `<div class="grid">${[['أفكار محسومة', s.n], ['نسبة التحقق', f(s.win * 100, 1) + '%'], ['صافي R', f(s.net) + 'R'], ['أقصى تراجع', f(s.dd) + 'R']].map((x) => `<div class="card"><div class="mut">${x[0]}</div><div class="big">${x[1]}</div></div>`).join('')}</div>`; },
   risk: () => guide(['خاطر بنسبة ثابتة وصغيرة من الرصيد في كل صفقة، وكثيرون يختارون بين 0.5% و2%.', 'حدّد وقف الخسارة قبل الدخول ولا تحركه ضد صفقتك.', 'اجعل نسبة العائد إلى المخاطرة معقولة، فنسبة 1:2 تحتاج نسبة ربح أقل من 34% للتعادل قبل الرسوم.', 'الرافعة العالية تقرّب سعر التصفية من الدخول. تأكد أن الوقف قبل التصفية.', 'ضع سقفاً للخسارة اليومية وتوقف عند بلوغه.']),
   copy: () => guide(['راجع سجل المتداول لفترة طويلة وليس نتائج أسابيع قليلة.', 'انظر إلى أقصى تراجع وليس إلى الربح فقط.', 'افهم حجم المخاطرة التي ستتحملها في حسابك وليس في حسابه.', 'ابدأ بمبلغ صغير وراقب الفروق في التنفيذ والرسوم.', 'لا تثق بوعود أرباح مضمونة. تحقق من ترخيص الجهة وشروطها.']),
@@ -635,9 +750,9 @@ const views = {
   },
   ideas() {
     const list = S.ideas.filter((i) => (ui.hist ? CLOSED_I.includes(i.status) : !CLOSED_I.includes(i.status))).sort((a, b) => b.at - a.at);
-    return `<h2>أفكار التداول <span class="mut num">(${list.length})</span></h2><div class="mut">تتبع تلقائي مع السعر المباشر والشموع: تفعيل الدخول، الأهداف TP1/TP2/TP3، الوقف، والوقف المتحرك.</div>
+    return `<h2>أفكار التداول <span class="mut num">(${list.length})</span></h2><div class="mut">تتبع تلقائي مع السعر المباشر والشموع: تفعيل الدخول، الأهداف TP1/TP2/TP3، الوقف، والوقف المتحرك مع تسجيل التاريخ والوقت.</div>
     <div class="seg"><button class="${ui.hist ? '' : 'on'}" data-a="ihist" data-k="">النشطة</button><button class="${ui.hist ? 'on' : ''}" data-a="ihist" data-k="1">السجل التاريخي</button></div>
-    <div class="row" style="margin-bottom:10px"><button class="p" style="margin:0;flex:1" data-a="inew">+ فكرة جديدة</button><button class="s" data-a="evalnow">فحص الأسعار الآن</button></div><button class="s" style="width:100%;margin-bottom:10px" data-a="open" data-k="scanner">⌕ فحص عملة / ماسح الفرص (حتى 100 عملة)</button>
+    <div class="row" style="margin-bottom:10px"><button class="p" style="margin:0;flex:1" data-a="inew">+ فكرة جديدة</button><button class="s" data-a="evalnow">فحص الأسعار الآن</button></div><button class="s" style="width:100%;margin-bottom:10px" data-a="open" data-k="scanner">⌕ فحص عملة / ماسح الفرص (كل الفريمات + الأنماط)</button>
     ${list.length ? '<div class="cards">' + list.map(ideaCard).join('') + '</div>' : `<div class="card mut">${ui.hist ? 'لا أفكار مغلقة بعد.' : 'لا أفكار نشطة. أضف فكرة أو استورد JSON وسيتابعها المحرك تلقائياً.'}</div>`}`;
   },
   desk() { return `<h2>المكتب</h2><div class="mut">كل أدواتك في مكان واحد</div><input id="d-q" placeholder="ابحث عن الأدوات" value="${esc(ui.q || '')}" style="margin:8px 0"><div id="dir">${dirHtml()}</div>`; },
@@ -713,17 +828,28 @@ function statsHtml(paper = false) {
 }
 
 let form = null;
+function renderTpListHtml(tps, shares) {
+  const list = (tps && tps.length ? tps : ['']);
+  return list.map((p, idx) => {
+    const sh = shares[idx] != null ? shares[idx] : (list.length === 1 ? 100 : list.length === 2 ? 50 : +(100 / list.length).toFixed(0));
+    return `<div class="tp-row">
+      <label>هدف ${idx + 1} (سعر)<input class="tp" type="number" inputmode="decimal" step="any" value="${p}"></label>
+      <label>نسبة %<input class="tp-pct" type="number" inputmode="decimal" step="1" min="1" max="100" value="${sh}"></label>
+    </div>`;
+  }).join('');
+}
+
 function sheetHtml(t) {
-  const tps = (t.tps && t.tps.length ? t.tps : ['']).map((p) => `<input class="tp" type="number" inputmode="decimal" step="any" value="${p}">`).join('');
+  const shares = normalizeTpShares(t);
   return sheetTop(t.id ? 'تعديل صفقة' : 'صفقة جديدة') + `<div class="grid">
   <label>الزوج<input id="f-sym" value="${esc(t.symbol)}" list="pairs" autocapitalize="characters"></label>
-  <label>الإطار الزمني<select id="f-tf">${['1m', '5m', '15m', '1h', '4h', '1d', '1w'].map((x) => `<option ${x === t.tf ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+  <label>الإطار الزمني<select id="f-tf">${['1m', '5m', '15m', '1h', '4h', '1d', '1w', '1M'].map((x) => `<option ${x === t.tf ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
   <label>الاتجاه<select id="f-side"><option value="long" ${t.side === 'long' ? 'selected' : ''}>شراء Long</option><option value="short" ${t.side === 'short' ? 'selected' : ''}>بيع Short</option></select></label>
   <label>الحالة<select id="f-status">${Object.entries(STAT).map(([k, v]) => `<option value="${k}" ${t.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
   <label>سعر الدخول<input id="f-en" type="number" inputmode="decimal" step="any" value="${t.entry || ''}"></label>
   <label>وقف الخسارة<input id="f-st" type="number" inputmode="decimal" step="any" value="${t.stop || ''}"></label></div>
   <datalist id="pairs">${['BTCUSDT', 'ETHUSDT', 'BNBUSDT', 'SOLUSDT', 'XRPUSDT', 'DOGEUSDT', 'FHEUSDT', 'CLOUSDT'].map((x) => `<option>${x}</option>`).join('')}</datalist>
-  <div class="card" style="margin-top:8px"><div class="row"><b>الأهداف</b><button class="s" data-a="addtp">+ هدف</button></div><div class="grid g3" id="tps">${tps}</div></div>
+  <div class="card" style="margin-top:8px"><div class="row"><b>الأهداف ونسب الكمية (%)</b><button class="s" data-a="addtp">+ هدف</button></div><div class="mut" style="font-size:12px">لو هدف واحد يغلق الصفقة بالكامل، ولو أكثر من هدف يُنقل الوقف للدخول بعد الهدف الأول وتُوزّع الكمية حسب النسب.</div><div id="tps">${renderTpListHtml(t.tps, shares)}</div></div>
   <div class="card"><b>حجم الصفقة</b><div class="seg"><button class="${t.sizeMode === 'qty' ? 'on' : ''}" data-a="smode" data-k="qty">الكمية</button><button class="${t.sizeMode === 'usd' ? 'on' : ''}" data-a="smode" data-k="usd">الدولار USD</button></div>
   <div class="grid"><label id="f-sl">${t.sizeMode === 'usd' ? 'الحجم (USD)' : 'الكمية (وحدات)'}<input id="f-size" type="number" inputmode="decimal" step="any" value="${(t.sizeMode === 'usd' ? t.usd : t.qty) || ''}"></label>
   <label>الرسوم (USD)<input id="f-fees" type="number" inputmode="decimal" step="any" value="${t.fees || 0}"></label></div></div>
@@ -736,21 +862,49 @@ function sheetHtml(t) {
 }
 function readForm() {
   const g = (i) => $('#' + i).value, mode = form.sizeMode, sz = num(g('f-size')), en = num(g('f-en'));
-  const t = { ...form, symbol: g('f-sym').trim().toUpperCase(), tf: g('f-tf'), side: g('f-side'), status: g('f-status'), entry: en, stop: num(g('f-st')),
-    tps: $$('.tp').map((e) => num(e.value)).filter((x) => x > 0), sizeMode: mode, fees: num(g('f-fees')) || 0,
-    exit: g('f-status') === 'closed' ? num(g('f-ex')) : null, strategy: g('f-str').trim(), reason: g('f-why').trim(), notes: g('f-notes').trim(), paper: $('#f-paper').checked };
-  t.qty = mode === 'qty' ? sz : sz / en; t.usd = mode === 'usd' ? sz : sz * en;
+  const tpEls = $$('.tp'), pctEls = $$('.tp-pct');
+  const tps = [], tpShares = [];
+  tpEls.forEach((e, idx) => {
+    const val = num(e.value);
+    if (val > 0) {
+      tps.push(val);
+      const pctVal = pctEls[idx] ? num(pctEls[idx].value) : NaN;
+      tpShares.push(pctVal > 0 ? pctVal : 0);
+    }
+  });
+  const t = {
+    ...form,
+    symbol: g('f-sym').trim().toUpperCase(),
+    tf: g('f-tf'),
+    side: g('f-side'),
+    status: g('f-status'),
+    entry: en,
+    stop: num(g('f-st')),
+    tps,
+    tpShares,
+    sizeMode: mode,
+    fees: num(g('f-fees')) || 0,
+    exit: g('f-status') === 'closed' ? num(g('f-ex')) : null,
+    strategy: g('f-str').trim(),
+    reason: g('f-why').trim(),
+    notes: g('f-notes').trim(),
+    paper: $('#f-paper').checked
+  };
+  t.qty = mode === 'qty' ? sz : sz / en;
+  t.usd = mode === 'usd' ? sz : sz * en;
   return t;
 }
 function preview() {
   const t = readForm(), e = $('#f-prev'); $('#f-exw').hidden = t.status !== 'closed';
   if (!(t.entry > 0 && t.stop > 0 && t.entry !== t.stop && (t.qty > 0))) { e.innerHTML = '<span class="mut">أدخل الدخول والوقف والحجم لتظهر الحسابات.</span>'; return; }
   const c = calc({ ...t, exit: t.exit > 0 ? t.exit : null }), r = (a, b, k) => `<div class="row"><span class="mut">${a}</span><b class="${k || ''}">${b}</b></div>`;
-  e.innerHTML = r('الكمية', f(c.qty, 6)) + r('القيمة بالدولار', f(c.usd) + ' $') + r('المخاطرة', f(c.risk) + ' $ (' + f((c.risk / S.set.balance) * 100) + '% من الرصيد)', 'dn')
-    + c.rrs.map((x, i) => r('R:R للهدف ' + (i + 1), '1 : ' + f(x), 'up')).join('') + (c.pnl != null ? r('الصافي', f(c.pnl) + ' $ · ' + f(c.r) + 'R', cls(c.pnl)) : '');
+  const sh = normalizeTpShares(t);
+  e.innerHTML = r('الكمية الكلية', f(c.totalQty, 6)) + r('القيمة بالدولار', f(c.usd) + ' $') + r('المخاطرة', f(c.risk) + ' $ (' + f((c.risk / S.set.balance) * 100) + '% من الرصيد)', 'dn')
+    + c.rrs.map((x, i) => r(`هدف ${i + 1} (${f(sh[i], 0)}% كمية = ${f(c.totalQty * (sh[i] || 0) / 100, 4)})`, '1 : ' + f(x), 'up')).join('') + (c.pnl != null ? r('الصافي', f(c.pnl) + ' $ · ' + f(c.r) + 'R', cls(c.pnl)) : '');
 }
 function openSheet(t) {
-  form = t || { symbol: 'BTCUSDT', tf: '1h', side: 'long', status: 'open', sizeMode: 'qty', tps: [], fees: 0, openedAt: Date.now() };
+  const now = Date.now();
+  form = t || { symbol: 'BTCUSDT', tf: '1h', side: 'long', status: 'open', sizeMode: 'qty', tps: [], tpShares: [], remFactor: 1, realizedPartial: 0, tpi: 0, fees: 0, openedAt: now, updatedAt: now, events: [{ type: 'created', label: 'إنشاء الصفقة', price: 0, at: now }] };
   const s = $('#sheet'); s.innerHTML = sheetHtml(form); showSheet(s); preview();
 }
 $('#sheet').addEventListener('input', () => form && preview());
@@ -779,24 +933,46 @@ const act = {
   sub(d) { ui.sub = d.k; render(); }, filter(d) { ui.filter = d.k; render(); },
   add() { openSheet(null); }, cancel() { form = null; $('#sheet').hidden = true; },
   edit(d) { openSheet({ ...S.trades.find((t) => t.id === d.id) }); },
-  addtp() { const i = document.createElement('input'); i.className = 'tp'; i.type = 'number'; i.inputmode = 'decimal'; i.step = 'any'; $('#tps').appendChild(i); },
+  addtp() {
+    const wrap = document.createElement('div');
+    wrap.className = 'tp-row';
+    wrap.innerHTML = `<label>هدف جديد (سعر)<input class="tp" type="number" inputmode="decimal" step="any"></label><label>نسبة %<input class="tp-pct" type="number" inputmode="decimal" step="1" min="1" max="100" value="50"></label>`;
+    $('#tps').appendChild(wrap);
+  },
   smode(d) { const cur = readForm(), en = cur.entry > 0 ? cur.entry : null, sz = num($('#f-size').value);
     if (en && sz > 0) $('#f-size').value = f(d.k === 'usd' ? sz * en : sz / en, 8).replace(/,/g, '');
     form = { ...form, sizeMode: d.k }; $$('[data-a="smode"]').forEach((b) => b.classList.toggle('on', b.dataset.k === d.k)); $('#f-sl').firstChild.textContent = d.k === 'usd' ? 'الحجم (USD)' : 'الكمية (وحدات)'; preview(); },
   save() {
     const t = readForm(), er = validate(t); if (er) { $('#f-err').textContent = er; return; }
-    if (t.status === 'closed' && !t.closedAt) t.closedAt = Date.now();
+    const now = Date.now();
+    t.updatedAt = now;
+    if (!t.openedAt) t.openedAt = now;
+    t.tpShares = normalizeTpShares(t);
+    if (t.remFactor == null) t.remFactor = 1;
+    if (t.realizedPartial == null) t.realizedPartial = 0;
+    if (t.tpi == null) t.tpi = 0;
+    t.events = Array.isArray(t.events) ? t.events : [];
+    if (t.status === 'closed' && !t.closedAt) t.closedAt = now;
+
     const isNew = !t.id;
     const prevTrade = !isNew ? S.trades.find((x) => x.id === t.id) : null;
-    if (isNew) { t.id = Date.now().toString(36); S.trades.unshift(t); } else S.trades = S.trades.map((x) => (x.id === t.id ? t : x));
+    if (isNew) {
+      t.id = Date.now().toString(36);
+      t.events.push({ type: 'created', label: `تسجيل صفقة (${STAT[t.status]})`, price: t.entry, at: now });
+      S.trades.unshift(t);
+    } else {
+      t.events.push({ type: 'updated', label: `تحديث الصفقة (${STAT[t.status]})`, price: currentPriceFor(t.symbol) || t.entry, at: now });
+      S.trades = S.trades.map((x) => (x.id === t.id ? t : x));
+    }
+
     if (isNew && t.status === 'pending') {
       sendTelegramAlert(formatTradeDetailsAlert('إضافة صفقة معلقة جديدة', t), `tr_pend_${t.id}`);
     } else if (isNew && t.status === 'open') {
       sendTelegramAlert(formatTradeDetailsAlert('فتح صفقة جديدة (مفتوحة)', t), `tr_new_open_${t.id}`);
     } else if (!isNew && prevTrade && prevTrade.status !== 'open' && t.status === 'open') {
-      sendTelegramAlert(formatTradeDetailsAlert('تحويل الصفقة إلى مفتوحة', t), `tr_open_${t.id}_${Date.now()}`);
+      sendTelegramAlert(formatTradeDetailsAlert('تحويل الصفقة إلى مفتوحة', t), `tr_open_${t.id}_${now}`);
     } else if (!isNew) {
-      sendTelegramAlert(formatTradeDetailsAlert('تحديث بيانات الصفقة', t), `tr_upd_${t.id}_${Date.now()}`);
+      sendTelegramAlert(formatTradeDetailsAlert('تحديث بيانات الصفقة', t), `tr_upd_${t.id}_${now}`);
     }
     if (t.status === 'closed' && t.exit != null) {
       sendTelegramAlert(formatTradeDetailsAlert('إغلاق الصفقة', t), `tr_close_${t.id}_${t.closedAt}`);
@@ -805,10 +981,12 @@ const act = {
   },
   close(d) {
     const v = num($('#x-' + d.id).value); if (!(v > 0)) return;
+    const now = Date.now();
     let closedTrade = null;
     S.trades = S.trades.map((t) => {
       if (t.id !== d.id) return t;
-      closedTrade = { ...t, exit: v, status: 'closed', closedAt: Date.now() };
+      const evs = [...(t.events || []), { type: 'manual_close', label: 'إغلاق يدوي للصفقة', price: v, at: now }];
+      closedTrade = { ...t, exit: v, status: 'closed', closedAt: now, updatedAt: now, events: evs };
       return closedTrade;
     });
     if (closedTrade) {
@@ -819,10 +997,11 @@ const act = {
   del(d) { if (ui.del === d.id) { S.trades = S.trades.filter((t) => t.id !== d.id); ui.del = null; persist('del_trade'); } else ui.del = d.id; render(); },
   iadd() { const g = (i) => $('#' + i).value, t = { kind: 'idea', symbol: g('i-sym').trim().toUpperCase(), side: g('i-side'), entry: num(g('i-en')), stop: num(g('i-st')), tps: [num(g('i-t1')), num(g('i-t2'))].filter((x) => x > 0) };
     const er = validate(t); if (er) { $('#i-err').textContent = er; return; }
-    const newId = Date.now().toString(36);
-    const createdIdea = { ...t, id: newId, status: 'pending', tpi: 0, events: [], note: g('i-note').trim().slice(0, 300), at: Date.now() };
+    const now = Date.now();
+    const newId = now.toString(36);
+    const createdIdea = { ...t, id: newId, status: 'pending', tpi: 0, events: [{ type: 'created', label: 'إضافة الفكرة (معلقة)', price: t.entry, at: now }], note: g('i-note').trim().slice(0, 300), at: now };
     S.ideas.unshift(createdIdea);
-    sendTelegramAlert(formatIdeaBriefAlert('فكرة جديدة', createdIdea), `idea_new_${newId}`);
+    sendTelegramAlert(formatIdeaBriefAlert('فكرة جديدة', createdIdea, '', now), `idea_new_${newId}`);
     persist('add_idea'); render(); },
   istat(d) {
     const now = Date.now();
@@ -832,11 +1011,11 @@ const act = {
       const evs = [...(i.events || []), { type: 'manual_' + d.k, label: 'تحديث الحالة إلى: ' + ISTAT[d.k], price: px, at: now }];
       const updatedIdea = { ...i, status: d.k, resR: null, events: evs };
       if (d.k === 'active') {
-        sendTelegramAlert(formatIdeaBriefAlert('تفعيل فكرة', updatedIdea, `سعر التفعيل: <code>${f(px, 6)}</code>`), `idea_act_${i.id}_${now}`);
+        sendTelegramAlert(formatIdeaBriefAlert('تفعيل فكرة', updatedIdea, `سعر التفعيل: <code>${f(px, 6)}</code>`, now), `idea_act_${i.id}_${now}`);
       } else if (d.k === 'stopped') {
-        sendTelegramAlert(formatIdeaBriefAlert('إغلاق فكرة على وقف', updatedIdea, `النتيجة: <code>${f(ideaR(updatedIdea), 2)}R</code>`), `idea_stp_${i.id}_${now}`);
+        sendTelegramAlert(formatIdeaBriefAlert('إغلاق فكرة على وقف', updatedIdea, `النتيجة: <code>${f(ideaR(updatedIdea), 2)}R</code>`, now), `idea_stp_${i.id}_${now}`);
       } else if (d.k === 'target') {
-        sendTelegramAlert(formatIdeaBriefAlert('تحقق هدف فكرة', updatedIdea, `النتيجة: <code>+${f(ideaR(updatedIdea), 2)}R</code>`), `idea_tgt_${i.id}_${now}`);
+        sendTelegramAlert(formatIdeaBriefAlert('تحقق هدف فكرة', updatedIdea, `النتيجة: <code>+${f(ideaR(updatedIdea), 2)}R</code>`, now), `idea_tgt_${i.id}_${now}`);
       }
       return updatedIdea;
     });
@@ -880,7 +1059,7 @@ const act = {
   reset() { if (ui.del === 'all') { saveSnapshot('before_reset'); S.trades = []; S.ideas = []; ui.del = null; persist(); } else ui.del = 'all'; render(); },
   chip(d) { ask(d.k); },
   ask() { const q = $('#q'); if (q.value.trim()) { ask(q.value.trim()); q.value = ''; } },
-  evalnow() { if (!LIVE) { notify('التتبع المباشر يعمل خارج Claude على الرابط العام'); return; } tick(true); notify('جاري فحص الأسعار والشموع للأفكار والتنبيهات...'); },
+  evalnow() { if (!LIVE) { notify('التتبع المباشر يعمل خارج Claude على الرابط العام'); return; } tick(true); notify('جاري فحص الأسعار والشموع للصفقات والأفكار والتنبيهات...'); },
 };
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (b && act[b.dataset.a]) act[b.dataset.a](b.dataset, b); });
 document.addEventListener('input', (e) => {
@@ -927,6 +1106,25 @@ function symList() {
 const ema = (v, n) => { const o = v.map(() => null); if (v.length < n) return o; const a = 2 / (n + 1); let p = v.slice(0, n).reduce((x, y) => x + y, 0) / n; o[n - 1] = p; for (let i = n; i < v.length; i++) { p = a * v[i] + (1 - a) * p; o[i] = p; } return o; };
 const rsi = (c, n = 14) => { const o = c.map(() => null); if (c.length <= n) return o; let g = 0, l = 0; for (let i = 1; i <= n; i++) { const d = c[i] - c[i - 1]; g += Math.max(d, 0); l += Math.max(-d, 0); } g /= n; l /= n; const val = () => (l === 0 ? (g === 0 ? 50 : 100) : 100 - 100 / (1 + g / l)); o[n] = val(); for (let i = n + 1; i < c.length; i++) { const d = c[i] - c[i - 1]; g = (g * (n - 1) + Math.max(d, 0)) / n; l = (l * (n - 1) + Math.max(-d, 0)) / n; o[i] = val(); } return o; };
 const atr = (h, l, c, n = 14) => { const tr = h.map((x, i) => (i === 0 ? x - l[i] : Math.max(x - l[i], Math.abs(x - c[i - 1]), Math.abs(l[i] - c[i - 1])))); const o = tr.map(() => null); if (tr.length < n) return o; let p = tr.slice(0, n).reduce((a, b) => a + b, 0) / n; o[n - 1] = p; for (let i = n; i < tr.length; i++) { p = (p * (n - 1) + tr[i]) / n; o[i] = p; } return o; };
+function macdSeries(c, fast = 12, slow = 26, sigP = 9) {
+  const eF = ema(c, fast), eS = ema(c, slow);
+  const line = c.map((_, i) => (eF[i] != null && eS[i] != null ? eF[i] - eS[i] : null));
+  const validIdx = line.map((v, i) => (v != null ? i : -1)).filter((i) => i >= 0);
+  const sig = c.map(() => null);
+  if (validIdx.length >= sigP) {
+    const sub = validIdx.map((i) => line[i]);
+    const eSig = ema(sub, sigP);
+    eSig.forEach((v, k) => { if (v != null) sig[validIdx[k]] = v; });
+  }
+  const hist = c.map((_, i) => (line[i] != null && sig[i] != null ? line[i] - sig[i] : null));
+  const n = c.length - 1;
+  let cross = null;
+  if (n >= 1 && line[n] != null && sig[n] != null && line[n - 1] != null && sig[n - 1] != null) {
+    if (line[n - 1] <= sig[n - 1] && line[n] > sig[n]) cross = 'up';
+    else if (line[n - 1] >= sig[n - 1] && line[n] < sig[n]) cross = 'down';
+  }
+  return { line: line[n], sig: sig[n], hist: hist[n], prevHist: n > 0 ? hist[n - 1] : null, cross };
+}
 function pivots(k, w = 5) {
   const hs = [], ls = [];
   for (let i = w; i < k.length - w; i++) { let ph = true, pl = true; for (let j = 1; j <= w; j++) { if (k[i].h <= k[i - j].h || k[i].h <= k[i + j].h) ph = false; if (k[i].l >= k[i - j].l || k[i].l >= k[i + j].l) pl = false; } if (ph) hs.push(k[i].h); if (pl) ls.push(k[i].l); }
@@ -936,20 +1134,30 @@ const toK = (rows) => rows.map((r) => ({ t: +r[0], o: +r[1], h: +r[2], l: +r[3],
 const getK = async (s, i, n) => klines(s, `interval=${i}&limit=${n}`);
 
 function addIdeaEvent(s, type, label, price, at) {
+  const evTime = at || Date.now();
   s.events = Array.isArray(s.events) ? [...s.events] : [];
   if (!s.events.some((ev) => ev.type === type)) {
-    s.events.push({ type, label, price, at: at || Date.now() });
+    s.events.push({ type, label, price, at: evTime });
     if (type === 'entry_hit') {
-      sendTelegramAlert(formatIdeaBriefAlert('تم تفعيل فكرة', s, `السعر: <code>${f(s.entry, 6)}</code>`), `${s.id}_entry_hit`);
+      sendTelegramAlert(formatIdeaBriefAlert('تم تفعيل فكرة', s, `السعر: <code>${f(s.entry, 6)}</code>`, evTime), `${s.id}_entry_hit`);
     } else if (type === 'tp_1') {
-      sendTelegramAlert(formatIdeaBriefAlert('تحقق الهدف الأول (TP1) لفكرة', s, `السعر: <code>${f(price, 6)}</code>`), `${s.id}_tp_1`);
+      sendTelegramAlert(formatIdeaBriefAlert('تحقق الهدف الأول (TP1) لفكرة', s, `السعر: <code>${f(price, 6)}</code>`, evTime), `${s.id}_tp_1`);
     } else if (type === 'trail_move_1') {
-      sendTelegramAlert(formatIdeaBriefAlert('تحديث الوقف المتحرك لفكرة', s, `الوقف الجديد: <code>${f(s.trailingStop, 6)}</code>`), `${s.id}_trail_move_1`);
+      sendTelegramAlert(formatIdeaBriefAlert('تحديث الوقف المتحرك لفكرة', s, `الوقف الجديد: <code>${f(s.trailingStop, 6)}</code>`, evTime), `${s.id}_trail_move_1`);
     } else if (type === 'tp_2') {
-      sendTelegramAlert(formatIdeaBriefAlert('تحقق الهدف الثاني (TP2) لفكرة', s, `السعر: <code>${f(price, 6)}</code>`), `${s.id}_tp_2`);
+      sendTelegramAlert(formatIdeaBriefAlert('تحقق الهدف الثاني (TP2) لفكرة', s, `السعر: <code>${f(price, 6)}</code>`, evTime), `${s.id}_tp_2`);
     } else if (type === 'stop_hit' || type === 'trailing_hit') {
-      sendTelegramAlert(formatIdeaBriefAlert('إغلاق فكرة على وقف', s, `النتيجة: <code>${f(s.resR || -1, 2)}R</code>`), `${s.id}_${type}`);
+      sendTelegramAlert(formatIdeaBriefAlert('إغلاق فكرة على وقف', s, `النتيجة: <code>${f(s.resR || -1, 2)}R</code>`, evTime), `${s.id}_${type}`);
     }
+  }
+}
+
+function addTradeEvent(tr, type, label, price, at) {
+  const evTime = at || Date.now();
+  tr.events = Array.isArray(tr.events) ? [...tr.events] : [];
+  if (!tr.events.some((ev) => ev.type === type)) {
+    tr.events.push({ type, label, price, at: evTime });
+    tr.updatedAt = evTime;
   }
 }
 
@@ -985,7 +1193,7 @@ function stepIdea(i, c) {
         if (s.tpi === s.tps.length - 1) {
           s.status = 'target';
           s.resR = Math.abs(tpPrice - s.entry) / Math.abs(s.entry - s.stop);
-          sendTelegramAlert(formatIdeaBriefAlert('اكتمال أهداف فكرة', s, `النتيجة: <code>+${f(s.resR, 2)}R</code>`), `${s.id}_closed_target`);
+          sendTelegramAlert(formatIdeaBriefAlert('اكتمال أهداف فكرة', s, `النتيجة: <code>+${f(s.resR, 2)}R</code>`, c.ct || c.t), `${s.id}_closed_target`);
           return s;
         }
         s.tpi++;
@@ -1033,7 +1241,7 @@ function stepIdeaLivePrice(i, px) {
         if (s.tpi === s.tps.length - 1) {
           s.status = 'target';
           s.resR = Math.abs(tpPrice - s.entry) / Math.abs(s.entry - s.stop);
-          sendTelegramAlert(formatIdeaBriefAlert('اكتمال أهداف فكرة', s, `النتيجة: <code>+${f(s.resR, 2)}R</code>`), `${s.id}_closed_target`);
+          sendTelegramAlert(formatIdeaBriefAlert('اكتمال أهداف فكرة', s, `النتيجة: <code>+${f(s.resR, 2)}R</code>`, Date.now()), `${s.id}_closed_target`);
           break;
         }
         s.tpi++;
@@ -1050,6 +1258,129 @@ function stepIdeaLivePrice(i, px) {
     return s;
   }
   return i;
+}
+
+function evaluateTradeByPrice(tr, px, ts) {
+  if (!tr || tr.status === 'closed' || !(px > 0) || !(tr.entry > 0)) return { trade: tr, changed: false };
+  const evTime = ts || Date.now();
+  const long = tr.side === 'long';
+  const totalQty = tr.sizeMode === 'usd' ? tr.usd / tr.entry : tr.qty;
+  if (!(totalQty > 0)) return { trade: tr, changed: false };
+
+  let t = {
+    ...tr,
+    tpShares: normalizeTpShares(tr),
+    remFactor: tr.remFactor != null ? tr.remFactor : 1,
+    realizedPartial: Number(tr.realizedPartial || 0),
+    tpi: tr.tpi || 0,
+    events: Array.isArray(tr.events) ? [...tr.events] : []
+  };
+  let changed = false;
+  let alertMsg = '';
+  let alertKey = '';
+
+  if (t.status === 'pending') {
+    const entryHit = long ? px <= t.entry : px >= t.entry;
+    if (entryHit) {
+      t.status = 'open';
+      t.lastPx = px;
+      addTradeEvent(t, 'trade_open', 'تفعيل الصفقة (مفتوحة)', px, evTime);
+      changed = true;
+      alertMsg = formatTradeDetailsAlert('تفعيل صفقة معلقة إلى مفتوحة', t, `تم تفعيل الدخول عند السعر <code>${f(px, 6)}</code>`);
+      alertKey = `tr_auto_open_${t.id}_${evTime}`;
+    }
+  }
+
+  if (t.status === 'open') {
+    const hitStop = long ? px <= t.stop : px >= t.stop;
+    if (hitStop) {
+      t.status = 'closed';
+      t.exit = px;
+      t.lastPx = px;
+      t.closedAt = evTime;
+      addTradeEvent(t, 'trade_stop_hit', 'إغلاق تلقائي لضرب وقف الخسارة', px, evTime);
+      changed = true;
+      alertMsg = formatTradeDetailsAlert('إغلاق الصفقة تلقائياً (ضرب وقف الخسارة)', t, `وصل السعر إلى وقف الخسارة <code>${f(t.stop, 6)}</code> (السعر: <code>${f(px, 6)}</code>)`);
+      alertKey = `tr_auto_stop_${t.id}`;
+      return { trade: t, changed, alertMsg, alertKey };
+    }
+
+    const tps = Array.isArray(t.tps) ? t.tps : [];
+    if (tps.length) {
+      while (t.tpi < tps.length && (long ? px >= tps[t.tpi] : px <= tps[t.tpi])) {
+        const idx = t.tpi;
+        const tpPrice = tps[idx];
+        const sharePct = Math.max(0, Math.min(100, Number(t.tpShares[idx] ?? (100 / tps.length))));
+        const isLastTp = idx === tps.length - 1;
+        const portionFactor = isLastTp ? t.remFactor : Math.min(t.remFactor, sharePct / 100);
+        const portionQty = totalQty * portionFactor;
+        const portionPnl = dir(t) * (tpPrice - t.entry) * portionQty;
+
+        t.realizedPartial = Number(t.realizedPartial || 0) + portionPnl;
+        t.remFactor = Math.max(0, +(t.remFactor - portionFactor).toFixed(6));
+        t.tpi = idx + 1;
+        t.lastPx = px;
+
+        if (isLastTp || t.remFactor <= 0.0001) {
+          t.status = 'closed';
+          t.exit = tpPrice;
+          t.closedAt = evTime;
+          addTradeEvent(t, 'trade_tp_' + (idx + 1), `تحقق الهدف ${idx + 1} وإغلاق الصفقة بالكامل`, tpPrice, evTime);
+          changed = true;
+          alertMsg = formatTradeDetailsAlert(`تحقق الهدف TP${idx + 1} وإغلاق الصفقة`, t, `أُغلقت الكمية المتبقية عند الهدف <code>${f(tpPrice, 6)}</code>`);
+          alertKey = `tr_auto_close_tp_${t.id}_${idx + 1}`;
+          break;
+        } else {
+          const oldStop = t.stop;
+          if (idx === 0) {
+            t.stop = t.entry;
+          } else {
+            t.stop = tps[idx - 1];
+          }
+          addTradeEvent(t, 'trade_tp_' + (idx + 1), `تحقق الهدف ${idx + 1} (${f(sharePct, 0)}%) ونقل الوقف من ${f(oldStop, 6)} إلى ${f(t.stop, 6)}`, tpPrice, evTime);
+          changed = true;
+          alertMsg = formatTradeDetailsAlert(
+            `تحقق الهدف TP${idx + 1} وتحديث الوقف`,
+            t,
+            `تم جني <code>${f(sharePct, 0)}%</code> من الكمية ونقل وقف الخسارة إلى <code>${f(t.stop, 6)}</code>، بانتظار الهدف التالي بالكمية المتبقية (<code>${f(t.remFactor * 100, 0)}%</code>)`
+          );
+          alertKey = `tr_auto_tp_trail_${t.id}_${idx + 1}`;
+        }
+      }
+    }
+  }
+
+  if (!changed && t.status === 'open' && t.lastPx !== px) {
+    t.lastPx = px;
+    changed = true;
+  }
+
+  return { trade: t, changed, alertMsg, alertKey };
+}
+
+function evaluateTrades() {
+  let ch = false;
+  const now = Date.now();
+  S.trades = S.trades.map((tr) => {
+    if (tr.status === 'closed') return tr;
+    const px = currentPriceFor(tr.symbol);
+    if (!(px > 0)) return tr;
+    const res = evaluateTradeByPrice(tr, px, now);
+    if (res.changed) {
+      ch = true;
+      if (res.alertMsg) {
+        sendTelegramAlert(res.alertMsg, res.alertKey);
+      }
+      if (res.trade.status === 'closed') {
+        notify(`${tr.symbol}: تم إغلاق الصفقة تلقائياً (${res.trade.exit})`);
+      }
+      return res.trade;
+    }
+    return tr;
+  });
+  if (ch) {
+    persist('trade_auto_track');
+  }
 }
 
 function notify(msg) {
@@ -1071,11 +1402,12 @@ function checkAlerts() {
     ch = true;
 
     if (upHit || dnHit) {
+      const now = Date.now();
       a.fired = true;
-      a.firedAt = Date.now();
+      a.firedAt = now;
       const arrow = a.dir === 'up' ? '↑' : '↓';
       const dirLabel = a.dir === 'up' ? 'صعود إلى المستوى' : 'هبوط إلى المستوى';
-      const msg = formatPriceLevelAlert(a.symbol, arrow, dirLabel, a.level, p);
+      const msg = formatPriceLevelAlert(a.symbol, arrow, dirLabel, a.level, p, false, now);
 
       notify(`${a.symbol} ${arrow} ${f(a.level, 6)} (الحالي: ${f(p, 6)})`);
       sendTelegramAlert(msg, `price_alert_${a.id}`);
@@ -1151,8 +1483,8 @@ async function fetchPrices() {
 async function tick(force) {
   if (!LIVE || ui.ticking) return; ui.ticking = true;
   try {
-    if (await fetchPrices()) { checkAlerts(); await evalIdeas(); }
-    else if (force || Date.now() - ui.lastEval > 60000) { ui.lastEval = Date.now(); await evalIdeas(); }
+    if (await fetchPrices()) { evaluateTrades(); checkAlerts(); await evalIdeas(); }
+    else if (force || Date.now() - ui.lastEval > 60000) { ui.lastEval = Date.now(); evaluateTrades(); await evalIdeas(); }
     if (ui.tab === 'home' && !ui.page) { await loadMarket(); loadGlobal(); }
   } catch (e) {} finally { ui.ticking = false; updateLive(); }
 }
@@ -1165,15 +1497,17 @@ function liveHtml(t) {
   if (!(p > 0)) return `<div class="mut">جارٍ جلب السعر... ${ui.conn.ok || !ui.conn.t ? '' : '<span class="dn">تعذر الاتصال بمصادر الأسعار</span>'}</div>`;
   const stale = !m || Date.now() - m.t > 20000, meta = `<div class="mut" style="margin-top:6px;font-size:12px">${stale ? '<span class="warn">آخر سعر معروف</span>' : '<span class="up">● مباشر</span>'}${m ? ' · ' + esc(m.src) + ' · ' + hms(m.t) : ''}</div>`;
   if (t.status !== 'open') { const dist = t.entry > 0 ? ((p - t.entry) / t.entry) * 100 : null; return `<div class="lg">${stc('السعر الحالي', f(p, 6))}${stc('المسافة للدخول', sg(dist) + f(dist, 2) + '%')}</div>` + meta; }
-  const c = calc(t), d = dir(t), diff = d * (p - t.entry), pnl = diff * c.qty - (t.fees || 0), pct = c.usd > 0 ? (pnl / c.usd) * 100 : null, r = c.risk > 0 ? pnl / c.risk : null, k = cls(pnl), hit = d > 0 ? p <= t.stop : p >= t.stop;
+  const fl = floatingMetrics(t);
+  if (!fl) return meta;
+  const k = cls(fl.totalPnl), hit = dir(t) > 0 ? p <= t.stop : p >= t.stop;
   if (hit) {
     sendTelegramAlert(formatTradeDetailsAlert('تحذير مخاطرة على الصفقة', t, `السعر الحالي وصل/تجاوز الوقف: <code>${f(p, 6)}</code>`), `tr_warn_stop_${t.id}`);
   }
-  return `<div class="lg">${stc('السعر الحالي', f(p, 6))}${stc('فرق السعر', sg(diff) + f(diff, 6), cls(diff))}${stc('الربح / الخسارة', sg(pnl) + f(pnl) + ' $', k)}${stc('النسبة %', sg(pct) + f(pct, 2) + '%', k)}${stc('مضاعف R', sg(r) + f(r, 2) + 'R', k)}</div>` + (hit ? '<div class="err">السعر عند وقف الخسارة أو تجاوزه.</div>' : '') + meta;
+  return `<div class="lg">${stc('السعر الحالي', f(p, 6))}${stc('فرق السعر', sg(fl.diff) + f(fl.diff, 6), cls(fl.diff))}${stc('الربح / الخسارة', sg(fl.totalPnl) + f(fl.totalPnl) + ' $', k)}${stc('النسبة %', sg(fl.pct) + f(fl.pct, 2) + '%', k)}${stc('مضاعف R', fl.r != null ? (sg(fl.r) + f(fl.r, 2) + 'R') : '-', k)}</div>` + (hit ? '<div class="err">السعر عند وقف الخسارة أو تجاوزه.</div>' : '') + meta;
 }
 function totalHtml() {
   const rows = S.trades.filter((t) => t.status === 'open' && !t.paper && ui.prices[t.symbol] > 0); if (!rows.length) return '<span class="mut">-</span>';
-  let P = 0, R = 0; rows.forEach((t) => { const c = calc(t), x = dir(t) * (ui.prices[t.symbol] - t.entry) * c.qty - (t.fees || 0); P += x; R += c.risk ? x / c.risk : 0; });
+  let P = 0, R = 0; rows.forEach((t) => { const fl = floatingMetrics(t); if (fl) { P += fl.totalPnl; R += fl.r || 0; } });
   return `<b class="num ${cls(P)}">${sg(P)}${f(P)} $ · ${sg(R)}${f(R, 2)}R</b>`;
 }
 function connInfo() {
@@ -1237,7 +1571,7 @@ function analyze(k) {
 }
 const lvl = (x) => (isFinite(x) ? f(x, 6) : '-');
 const sigTags = (a) => `<span class="tag ${a.trend === 'up' ? 'up' : 'dn'}">${a.trend === 'up' ? 'اتجاه صاعد (EMA20 فوق EMA50)' : 'اتجاه هابط (EMA20 تحت EMA50)'}</span> <span class="tag ${a.rsi > 70 ? 'dn' : a.rsi < 30 ? 'up' : ''}">RSI ${f(a.rsi, 0)}${a.rsi > 70 ? ' تشبع شرائي' : a.rsi < 30 ? ' تشبع بيعي' : ''}</span>${a.cross ? ` <span class="tag ${a.cross === 'up' ? 'up' : 'dn'}">تقاطع ${a.cross === 'up' ? 'صاعد' : 'هابط'} حديث</span>` : ''}`;
-pages.charts = () => (!LIVE ? needLive() : `<div class="card"><div class="grid"><label>الزوج<input id="ch-s" value="${esc(ui.ch.s)}" autocapitalize="characters"></label><label>الإطار<select id="ch-i">${['5m', '15m', '1h', '4h', '1d'].map((x) => `<option ${x === ui.ch.i ? 'selected' : ''}>${x}</option>`).join('')}</select></label></div><button class="p" data-a="chload">عرض الشارت</button></div><div id="ch" class="card"><span class="mut">جارٍ التحميل...</span></div>`);
+pages.charts = () => (!LIVE ? needLive() : `<div class="card"><div class="grid"><label>الزوج<input id="ch-s" value="${esc(ui.ch.s)}" autocapitalize="characters"></label><label>الإطار<select id="ch-i">${['1m', '5m', '15m', '1h', '4h', '1d', '1w', '1M'].map((x) => `<option ${x === ui.ch.i ? 'selected' : ''}>${x}</option>`).join('')}</select></label></div><button class="p" data-a="chload">عرض الشارت</button></div><div id="ch" class="card"><span class="mut">جارٍ التحميل...</span></div>`);
 pages.liq = () => (!LIVE ? needLive() : `<div class="card"><label>الزوج<input id="lq-s" value="${esc(ui.ch.s)}" autocapitalize="characters"></label><button class="p" data-a="liqload">تحديث</button></div><div id="lq" class="card"><span class="mut">جارٍ التحميل...</span></div>`);
 Object.assign(act, {
   async chload() {
@@ -1298,7 +1632,7 @@ function openIdea(i) {
   const s = $('#sheet');
   s.innerHTML = sheetTop(i ? 'تعديل فكرة' : 'فكرة جديدة') + `<div class="grid">
   <label>الزوج<input id="i-sym" value="${esc(t.symbol)}" list="pairs" autocapitalize="characters"></label>
-  <label>الإطار الزمني<select id="i-tf">${['1m', '5m', '15m', '1h', '4h', '1d', '1w'].map((x) => `<option ${x === t.tf ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+  <label>الإطار الزمني<select id="i-tf">${['1m', '5m', '15m', '1h', '4h', '1d', '1w', '1M'].map((x) => `<option ${x === t.tf ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
   <label>الاتجاه<select id="i-side"><option value="long" ${t.side === 'long' ? 'selected' : ''}>شراء Long</option><option value="short" ${t.side === 'short' ? 'selected' : ''}>بيع Short</option></select></label><span></span>
   <label>سعر الدخول<input id="i-en" type="number" inputmode="decimal" step="any" value="${t.entry || ''}"></label>
   <label>وقف الخسارة<input id="i-st" type="number" inputmode="decimal" step="any" value="${t.stop || ''}"></label></div>
@@ -1339,20 +1673,22 @@ Object.assign(act, {
     const t = { kind: 'idea', symbol: g('i-sym').trim().toUpperCase(), tf: g('i-tf'), side: g('i-side'), entry: en, stop: num(g('i-st')), tps: $$('.tp').map((e) => num(e.value)).filter((x) => x > 0), sizeMode: mode, strategy: g('i-str').trim(), reason: g('i-why').trim(), note: g('i-note').trim().slice(0, 300) };
     t.qty = sz > 0 ? (mode === 'qty' ? sz : sz / en) : 0; t.usd = sz > 0 ? (mode === 'usd' ? sz : sz * en) : 0;
     const er = validate(t); if (er) { $('#i-err').textContent = er; return; }
+    const now = Date.now();
     const isNewIdea = !(ui.ideaForm && ui.ideaForm.id);
     const savedId = isNewIdea ? nid() : ui.ideaForm.id;
-    const savedObj = { ...t, id: savedId, status: 'pending', tpi: 0, trailingStop: t.stop, events: [{ type: 'created', label: 'إضافة الفكرة (معلقة)', price: en, at: Date.now() }], at: Date.now() };
+    const savedObj = { ...t, id: savedId, status: 'pending', tpi: 0, trailingStop: t.stop, events: [{ type: 'created', label: 'إضافة الفكرة (معلقة)', price: en, at: now }], at: now };
     if (!isNewIdea) S.ideas = S.ideas.map((i) => (i.id === ui.ideaForm.id ? { ...i, ...t } : i));
     else S.ideas.unshift(savedObj);
     if (isNewIdea) {
-      sendTelegramAlert(formatIdeaBriefAlert('فكرة جديدة', savedObj), `idea_save_${savedId}`);
+      sendTelegramAlert(formatIdeaBriefAlert('فكرة جديدة', savedObj, '', now), `idea_save_${savedId}`);
     }
     persist('save_idea'); closeSheet(() => go(() => { ui.tab = 'ideas'; ui.page = null; }, false));
   },
   itotrade(d) {
     const i = S.ideas.find((x) => x.id === d.id); if (!i) return;
+    const now = Date.now();
     S.ideas = S.ideas.map((x) => (x.id === i.id && x.status === 'pending' ? { ...x, status: 'active' } : x)); persist();
-    openSheet({ symbol: i.symbol, tf: i.tf || '1h', side: i.side, status: 'open', sizeMode: i.sizeMode || 'qty', entry: i.entry, stop: i.stop, tps: i.tps || [], qty: i.qty, usd: i.usd, strategy: i.strategy, reason: i.reason, notes: i.note, fees: 0, openedAt: Date.now() });
+    openSheet({ symbol: i.symbol, tf: i.tf || '1h', side: i.side, status: 'open', sizeMode: i.sizeMode || 'qty', entry: i.entry, stop: i.stop, tps: i.tps || [], tpShares: normalizeTpShares(i), remFactor: 1, realizedPartial: 0, tpi: 0, qty: i.qty, usd: i.usd, strategy: i.strategy, reason: i.reason, notes: i.note, fees: 0, openedAt: now, updatedAt: now, events: [{ type: 'from_idea', label: 'تحويل من فكرة إلى صفقة مفتوحة', price: i.entry, at: now }] });
   },
   wadd() { const s = $('#w-sym').value.trim().toUpperCase(); if (!/^[A-Z0-9]{3,20}$/.test(s)) { $('#w-err').textContent = 'رمز غير صالح'; return; } S.watch.unshift({ id: nid(), symbol: s, level: num($('#w-lv').value) || null, note: $('#w-note').value.trim().slice(0, 200) }); persist(); render(); },
   wdel(d) { S.watch = S.watch.filter((x) => x.id !== d.id); persist(); render(); },
@@ -1360,19 +1696,13 @@ Object.assign(act, {
     const s = $('#al-sym').value.trim().toUpperCase(), lv = num($('#al-lv').value);
     if (!/^[A-Z0-9]{3,20}$/.test(s) || !(lv > 0)) { $('#al-err').textContent = 'أدخل رمزاً وسعراً صحيحين'; return; }
     const dVal = $('#al-dir').value;
+    const now = Date.now();
     const newAlId = nid();
-    S.alerts.unshift({ id: newAlId, symbol: s, level: lv, dir: dVal, at: Date.now() });
+    S.alerts.unshift({ id: newAlId, symbol: s, level: lv, dir: dVal, at: now });
     const arrow = dVal === 'up' ? '↑' : '↓';
     const curPx = ui.prices[s] || 0;
-    const addMsg = [
-      `📌 <b>تمت إضافة [تنبيه وصول سعر إلى منطقة معينة]</b>`,
-      `الحساب: <b>${esc(accountLabel())}</b>`,
-      `العملة: <code>${esc(s)}</code> ${arrow}`,
-      `المنطقة / المستوى المستهدف: <code>${f(lv, 6)}</code>`,
-      `السعر الحالي: <code>${curPx > 0 ? f(curPx, 6) : '-'}</code>`,
-      `الاتجاه: ${dVal === 'up' ? 'عند الصعود إلى المستوى' : 'عند الهبوط إلى المستوى'}`
-    ].join('\n');
-    sendTelegramAlert(addMsg, `al_add_${newAlId}`);
+    const dirLabel = dVal === 'up' ? 'عند الصعود إلى المستوى' : 'عند الهبوط إلى المستوى';
+    sendTelegramAlert(formatPriceLevelAlert(s, arrow, dirLabel, lv, curPx, true, now), `al_add_${newAlId}`);
     persist(); render();
   },
   aldel(d) { S.alerts = S.alerts.filter((x) => x.id !== d.id); persist(); render(); },
@@ -1466,14 +1796,38 @@ function paintGlobal() { const e = $('#mbar'); if (e) e.innerHTML = mbarInner();
 function updateMs() { const e = $('[data-ms]'); if (!e) return; const s = mState(); if (!s || !LIVE) { e.hidden = true; return; } e.hidden = false; e.className = 'tag ' + s[0]; e.textContent = 'السوق: ' + s[1]; }
 const sma = (v, n) => { const o = v.map(() => null); if (v.length < n) return o; let s = 0; for (let i = 0; i < v.length; i++) { s += v[i]; if (i >= n) s -= v[i - n]; if (i >= n - 1) o[i] = s / n; } return o; };
 function indAll(k) {
-  const c = k.map((x) => x.c), n = c.length - 1, L = (a) => (a[n] == null ? null : a[n]), at = atr(k.map((x) => x.h), k.map((x) => x.l), c, 14), vs = k.slice(-22, -2).map((x) => x.v), va = vs.length ? vs.reduce((x, y) => x + y, 0) / vs.length : 0;
-  return { n: c.length, p: c[n], e50: L(ema(c, 50)), e200: L(ema(c, 200)), s50: L(sma(c, 50)), s200: L(sma(c, 200)), rsi: L(rsi(c, 14)), atr: L(at), volr: va > 0 && k.length > 1 ? k[n - 1].v / va : null };
+  const c = k.map((x) => x.c), n = c.length - 1, L = (a) => (a[n] == null ? null : a[n]);
+  const at = atr(k.map((x) => x.h), k.map((x) => x.l), c, 14);
+  const vs = k.slice(-22, -2).map((x) => x.v), va = vs.length ? vs.reduce((x, y) => x + y, 0) / vs.length : 0;
+  const e50 = L(ema(c, 50)), e200 = L(ema(c, 200)), s50 = L(sma(c, 50)), s200 = L(sma(c, 200));
+  const p = c[n];
+  const distE50Pct = e50 ? ((p - e50) / e50) * 100 : null;
+  const distE200Pct = e200 ? ((p - e200) / e200) * 100 : null;
+  const distS50Pct = s50 ? ((p - s50) / s50) * 100 : null;
+  const distS200Pct = s200 ? ((p - s200) / s200) * 100 : null;
+  const macd = macdSeries(c, 12, 26, 9);
+  return {
+    n: c.length, p, e50, e200, s50, s200,
+    distE50Pct, distE200Pct, distS50Pct, distS200Pct,
+    rsi: L(rsi(c, 14)), atr: L(at),
+    volr: va > 0 && k.length > 1 ? k[n - 1].v / va : null,
+    macd
+  };
 }
 const rsiTag = (r) => (r == null ? '-' : r >= 70 ? '<span class="dn">تشبع شرائي</span>' : r <= 30 ? '<span class="up">تشبع بيعي</span>' : `<span>محايد (${r >= 50 ? 'فوق' : 'تحت'} 50)</span>`);
 function indHtml(a, ty) {
   const t = ty === 'sma' ? 's' : 'e', L = t === 's' ? 'SMA' : 'EMA';
-  const st = (m, nm) => (m == null ? row(nm, 'غير متاح (شموع غير كافية)') : row(nm + ' = ' + f(m, 6), `<span class="${a.p > m ? 'up' : 'dn'}">السعر ${a.p > m ? 'فوقه' : 'تحته'} (${sg(a.p - m)}${f(((a.p - m) / m) * 100, 2)}%)</span>`));
-  return `<div style="margin-top:8px">${st(a[t + '50'], L + ' 50')}${st(a[t + '200'], L + ' 200')}${row('RSI (14) = ' + f(a.rsi, 1), rsiTag(a.rsi))}${a.volr != null ? row('حجم آخر شمعة مغلقة', '×' + f(a.volr, 2) + ' من متوسط 20') : ''}</div>`;
+  const d50 = t === 's' ? a.distS50Pct : a.distE50Pct;
+  const d200 = t === 's' ? a.distS200Pct : a.distE200Pct;
+  const st = (m, nm, distPct) => {
+    if (m == null) return row(nm, 'غير متاح (شموع غير كافية)');
+    const diffPct = distPct != null ? ` (${sg(distPct)}${f(distPct, 2)}%)` : '';
+    const stretch = distPct != null && Math.abs(distPct) >= 8 ? ` · <span class="warn">تمدد ${f(Math.abs(distPct), 1)}%</span>` : '';
+    return row(nm + ' = ' + f(m, 6), `<span class="${a.p > m ? 'up' : 'dn'}">السعر ${a.p > m ? 'فوقه' : 'تحته'}${diffPct}</span>${stretch}`);
+  };
+  const mObj = a.macd || {};
+  const macdDesc = mObj.line == null ? '-' : `<span class="${(mObj.hist || 0) >= 0 ? 'up' : 'dn'}">Hist ${sg(mObj.hist)}${f(mObj.hist, 5)}</span>${mObj.cross ? ` · <b>تقاطع ${mObj.cross === 'up' ? 'صاعد' : 'هابط'}</b>` : ''}`;
+  return `<div style="margin-top:8px">${st(a[t + '50'], L + ' 50', d50)}${st(a[t + '200'], L + ' 200', d200)}${row('RSI (14) = ' + f(a.rsi, 1), rsiTag(a.rsi))}${row('MACD (12,26,9)', macdDesc)}${a.volr != null ? row('حجم آخر شمعة مغلقة', '×' + f(a.volr, 2) + ' من متوسط 20') : ''}</div>`;
 }
 async function scanSyms(list, iv, onProg) {
   const out = []; let i = 0, done = 0;
@@ -1483,25 +1837,79 @@ async function scanSyms(list, iv, onProg) {
   await Promise.all(Array.from({ length: 8 }, w)); return out;
 }
 
-const SCD = { iv: '1h', side: 'both', n: 100, ma: 'ema', c50: true, c200: true, cx: false, rmin: 35, rmax: 75, vmin: 1.0, chg: '', mv: 5 };
-const SC_PRE = {
-  all_setups: { side: 'both', n: 100, c50: true, c200: false, cx: false, rmin: 30, rmax: 75, vmin: 1.0, chg: '', mv: 5 },
-  trend: { side: 'long', n: 100, c50: true, c200: true, cx: true, rmin: 50, rmax: 75, vmin: 1.1, chg: '', mv: 5 },
-  bounce: { side: 'long', n: 100, c50: false, c200: false, cx: false, rmin: 15, rmax: 38, vmin: 1.0, chg: '', mv: 5 },
-  down: { side: 'short', n: 100, c50: true, c200: true, cx: true, rmin: 25, rmax: 55, vmin: 1.1, chg: '', mv: 5 }
+const ALL_TFS = ['1m', '5m', '15m', '1h', '4h', '1d', '1w', '1M'];
+const SCD = {
+  style: 'swing',
+  iv: '1h',
+  htf: '4h',
+  side: 'both',
+  n: 100,
+  ma: 'ema',
+  use50: true,
+  c50: true,
+  use200: true,
+  c200: false,
+  useCx: false,
+  cx: false,
+  useRsi: true,
+  rmin: 30,
+  rmax: 75,
+  useMacd: false,
+  macdMode: 'any',
+  useVol: false,
+  vmin: 1.0,
+  useChg: false,
+  chg: '',
+  useStretch: true,
+  maxStretchPct: 12,
+  mv: 5
 };
+
+const SC_PRE = {
+  scalping: { style: 'scalping', iv: '5m', htf: '1h', side: 'both', use50: true, c50: true, use200: false, c200: false, useCx: false, cx: false, useRsi: true, rmin: 28, rmax: 72, useMacd: true, macdMode: 'any', useVol: true, vmin: 1.1, useStretch: true, maxStretchPct: 5 },
+  swing: { style: 'swing', iv: '1h', htf: '4h', side: 'both', use50: true, c50: true, use200: true, c200: false, useCx: false, cx: false, useRsi: true, rmin: 30, rmax: 75, useMacd: true, macdMode: 'any', useVol: false, vmin: 1.0, useStretch: true, maxStretchPct: 10 },
+  position: { style: 'position', iv: '4h', htf: '1d', side: 'both', use50: true, c50: true, use200: true, c200: true, useCx: true, cx: true, useRsi: true, rmin: 35, rmax: 75, useMacd: false, macdMode: 'any', useVol: false, vmin: 1.0, useStretch: true, maxStretchPct: 18 },
+  bounce: { style: 'swing', iv: '1h', htf: '4h', side: 'long', use50: false, c50: false, use200: false, c200: false, useCx: false, cx: false, useRsi: true, rmin: 15, rmax: 38, useMacd: false, macdMode: 'any', useVol: true, vmin: 1.0, useStretch: false, maxStretchPct: 15 }
+};
+
 function scCfg() { if (!ui.sc.cfg) { let l = {}; try { l = JSON.parse(localStorage.getItem('tic_sc') || '{}'); } catch (e) {} ui.sc.cfg = { ...SCD, ...l }; } return ui.sc.cfg; }
 const scSave = () => { try { localStorage.setItem('tic_sc', JSON.stringify(scCfg())); } catch (e) {} };
 
 function evalSideCond(x, c, sideDir) {
   const a = x.a, m = sideDir === 'long' ? 1 : -1, t = c.ma === 'sma' ? 's' : 'e', m50 = a[t + '50'], m200 = a[t + '200'], ok = [], bad = [], up = m > 0 ? 'فوق' : 'تحت';
   const chk = (on, pass, y, n) => { if (on) (pass ? ok : bad).push(pass ? y : n); }, has = (v) => v !== '' && v != null && isFinite(v);
-  chk(c.c50, m50 != null && m * (a.p - m50) > 0, `السعر ${up} MA50`, `السعر ليس ${up} MA50`);
-  chk(c.c200, m200 != null && m * (a.p - m200) > 0, `السعر ${up} MA200`, m200 == null ? 'MA200 غير متاح' : `السعر ليس ${up} MA200`);
-  chk(c.cx, m50 != null && m200 != null && m * (m50 - m200) > 0, `MA50 ${up} MA200`, `MA50 ليس ${up} MA200`);
-  const r = a.rsi; chk(has(c.rmin) || has(c.rmax), r != null && r >= (has(c.rmin) ? c.rmin : 0) && r <= (has(c.rmax) ? c.rmax : 100), `RSI ${f(r, 0)} ضمن النطاق`, `RSI ${f(r, 0)} خارج النطاق`);
-  chk(has(c.vmin) && c.vmin > 0, a.volr != null && a.volr >= c.vmin, `حجم ×${f(a.volr, 1)}`, `حجم ضعيف ×${f(a.volr, 1)}`);
-  chk(has(c.chg), m * x.c >= c.chg, `زخم 24س ${sg(x.c)}${f(x.c, 1)}%`, `زخم 24س ${f(x.c, 1)}%`);
+
+  if (c.use50 !== false) chk(true, m50 != null && m * (a.p - m50) > 0, `السعر ${up} MA50`, `السعر ليس ${up} MA50`);
+  if (c.use200 !== false && c.c200) chk(true, m200 != null && m * (a.p - m200) > 0, `السعر ${up} MA200`, m200 == null ? 'MA200 غير متاح' : `السعر ليس ${up} MA200`);
+  if (c.useCx && c.cx) chk(true, m50 != null && m200 != null && m * (m50 - m200) > 0, `MA50 ${up} MA200`, `MA50 ليس ${up} MA200`);
+
+  const r = a.rsi;
+  if (c.useRsi !== false && (has(c.rmin) || has(c.rmax))) {
+    chk(true, r != null && r >= (has(c.rmin) ? c.rmin : 0) && r <= (has(c.rmax) ? c.rmax : 100), `RSI ${f(r, 0)} ضمن النطاق`, `RSI ${f(r, 0)} خارج النطاق`);
+  }
+
+  if (c.useMacd && a.macd && a.macd.hist != null) {
+    const mode = c.macdMode || 'any';
+    const macdOk = mode === 'cross'
+      ? (m > 0 ? a.macd.cross === 'up' : a.macd.cross === 'down')
+      : (m > 0 ? (a.macd.hist > 0 || a.macd.cross === 'up') : (a.macd.hist < 0 || a.macd.cross === 'down'));
+    chk(true, macdOk, mode === 'cross' ? `تقاطع MACD ${up === 'فوق' ? 'صاعد' : 'هابط'}` : `MACD يدعم ${SIDE[sideDir]}`, `MACD لا يدعم ${SIDE[sideDir]}`);
+  }
+
+  if (c.useVol && has(c.vmin) && c.vmin > 0) {
+    chk(true, a.volr != null && a.volr >= c.vmin, `حجم ×${f(a.volr, 1)}`, `حجم ضعيف ×${f(a.volr, 1)}`);
+  }
+
+  if (c.useChg && has(c.chg)) {
+    chk(true, m * x.c >= c.chg, `زخم 24س ${sg(x.c)}${f(x.c, 1)}%`, `زخم 24س ${f(x.c, 1)}%`);
+  }
+
+  const distMa = t === 's' ? a.distS50Pct : a.distE50Pct;
+  if (c.useStretch !== false && has(c.maxStretchPct) && c.maxStretchPct > 0 && distMa != null) {
+    const overExtended = m > 0 ? distMa > c.maxStretchPct : distMa < -c.maxStretchPct;
+    chk(true, !overExtended, `البُعد عن المتوسط ${f(Math.abs(distMa), 1)}% مقبول`, `تمدد مفرط عن المتوسط (${f(Math.abs(distMa), 1)}%)`);
+  }
+
   return { side: sideDir, pass: bad.length === 0 && ok.length > 0, ok, bad };
 }
 
@@ -1519,8 +1927,28 @@ function evalCond(x, c) {
 
 function scLevels(x, c, sideOverride) {
   const effSide = sideOverride || (x.ev && x.ev.side) || (c.side === 'both' ? 'long' : c.side);
-  const m = effSide === 'long' ? 1 : -1, r = 1.5 * x.a.atr, en = x.a.p;
-  return { side: effSide, m, en, st: en - m * r, t1: en + m * r * 1.5, t2: en + m * r * 3, r };
+  const m = effSide === 'long' ? 1 : -1;
+  const htfAtr = (x.htf && x.htf.atr > 0) ? x.htf.atr : x.a.atr;
+  const baseAtr = Math.max(x.a.atr, htfAtr * 0.65);
+  const r = 1.5 * baseAtr, en = x.a.p;
+  let st = en - m * r;
+  if (m > 0 && isFinite(x.sup) && x.sup < en && x.sup > st - baseAtr) {
+    st = Math.min(st, x.sup * 0.9985);
+  } else if (m < 0 && isFinite(x.res) && x.res > en && x.res < st + baseAtr) {
+    st = Math.max(st, x.res * 1.0015);
+  }
+  const riskDist = Math.max(Math.abs(en - st), 1e-9);
+  return { side: effSide, m, en, st, t1: en + m * riskDist * 1.5, t2: en + m * riskDist * 3, r: riskDist };
+}
+
+function htfWarningHtml(x, effSide) {
+  if (!x.htf) return '';
+  const htfDir = x.htf.trend;
+  const counterTrend = (effSide === 'long' && htfDir === 'down') || (effSide === 'short' && htfDir === 'up');
+  if (counterTrend) {
+    return `<div class="err" style="margin-top:8px">⚠️ تحذير: اتجاه الفريم الأعلى (${esc(x.htfIv || '4h')}) <b>${htfDir === 'up' ? 'صاعد' : 'هابط'}</b> وأنت تفحص/تبحث عن <b>${SIDE[effSide]}</b> (عكس الاتجاه العام).</div>`;
+  }
+  return `<div class="up" style="font-size:12.5px;margin-top:6px">✓ متوافق مع اتجاه الفريم الأعلى (${esc(x.htfIv || '4h')}: ${htfDir === 'up' ? 'صاعد' : 'هابط'})</div>`;
 }
 
 function singleCardHtml(x, c) {
@@ -1532,13 +1960,14 @@ function singleCardHtml(x, c) {
       : `<span class="tag dn">لا توجد فرصة دخول مطابقة حالياً (${x.ev.ok.length}/${totalConds} شروط)</span>`;
   return `<div class="card idea ${x.ev.pass ? (v.m > 0 ? 'up' : 'dn') : 'ac'}">
     <div class="row"><b>${esc(x.s)} · ${SIDE[v.side]} (${c.iv})</b><b class="num">${f(a.p, 6)} <span class="${cls(x.c)}">${sg(x.c)}${f(x.c, 1)}%</span></b></div>
-    <div style="margin-top:8px">${verdict} <span class="mut" style="font-size:12px">· ${hms(x.t)}</span></div>
+    <div style="margin-top:8px">${verdict} <span class="mut" style="font-size:12px">· ${fmtDateTime(x.t)}</span></div>
+    ${htfWarningHtml(x, v.side)}
     ${indHtml(a, c.ma)}
     <div style="margin-top:8px">${row('أقرب دعم', lvl(x.sup))}${row('أقرب مقاومة', lvl(x.res))}${row('ATR (14)', f(a.atr, 6))}${row('حجم التداول 24س', x.v != null ? bfmt(x.v) + ' $' : '-')}</div>
     <div style="margin-top:8px">${x.ev.ok.map((t) => `<span class="tag up">✓ ${t}</span>`).join(' ')} ${x.ev.bad.map((t) => `<span class="tag dn">✕ ${t}</span>`).join(' ')}</div>
     <div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--bd)">
-      <b>مستويات استرشادية حسب شروطك (${SIDE[v.side]}):</b>
-      ${row('دخول استرشادي', f(v.en, 6))}${row('وقف الخسارة (1.5 ATR)', f(v.st, 6), 'dn')}${row('الهدف 1 (1.5R)', f(v.t1, 6), 'up')}${row('الهدف 2 (3R)', f(v.t2, 6), 'up')}${row('نسبة العائد للمخاطرة', '1 : 3', 'up')}
+      <b>مستويات استرشادية منسّقة بين الفريمات (${SIDE[v.side]}):</b>
+      ${row('دخول استرشادي', f(v.en, 6))}${row('وقف الخسارة (ATR + دعم/مقاومة)', f(v.st, 6), 'dn')}${row('الهدف 1 (1.5R)', f(v.t1, 6), 'up')}${row('الهدف 2 (3R)', f(v.t2, 6), 'up')}${row('نسبة العائد للمخاطرة', '1 : 3', 'up')}
     </div>
     <div class="row" style="margin-top:10px"><button class="s" data-a="scidea2" data-s="${x.s}">＋ إلى الأفكار</button><button class="s" data-a="sctrade" data-s="${x.s}">＋ إلى الصفقات</button><button class="s" data-a="wchart" data-s="${x.s}">الشارت</button></div>
   </div>`;
@@ -1546,9 +1975,11 @@ function singleCardHtml(x, c) {
 
 function scCard(x, c) {
   const a = x.a, v = scLevels(x, c, x.ev && x.ev.side);
-  return `<div class="card idea ${v.m > 0 ? 'up' : 'dn'}"><div class="row"><b>${esc(x.s)} · ${SIDE[v.side]}</b><b class="num">${f(a.p, 6)} <span class="${cls(x.c)}">${sg(x.c)}${f(x.c, 1)}%</span></b></div>${indHtml(a, c.ma)}
+  return `<div class="card idea ${v.m > 0 ? 'up' : 'dn'}"><div class="row"><b>${esc(x.s)} · ${SIDE[v.side]}</b><b class="num">${f(a.p, 6)} <span class="${cls(x.c)}">${sg(x.c)}${f(x.c, 1)}%</span></b></div>
+  ${htfWarningHtml(x, v.side)}
+  ${indHtml(a, c.ma)}
   <div style="margin-top:8px">${x.ev.ok.map((t) => `<span class="tag up">${t}</span>`).join(' ')} ${x.ev.bad.map((t) => `<span class="tag dn">${t}</span>`).join(' ')}</div>
-  <div style="margin-top:8px">${row('الاتجاه المرشح', SIDE[v.side], v.m > 0 ? 'up' : 'dn')}${row('سبب الفرصة', x.ev.ok.length + ' شرط متحقق من ' + (x.ev.ok.length + x.ev.bad.length))}${row('دخول استرشادي', f(v.en, 6))}${row('وقف الخسارة (1.5 ATR)', f(v.st, 6), 'dn')}${row('الهدف 1 (1.5R)', f(v.t1, 6), 'up')}${row('الهدف 2 (3R)', f(v.t2, 6), 'up')}${row('R:R', '1 : 3', 'up')}${row('حجم 24س', bfmt(x.v) + ' $')}</div>
+  <div style="margin-top:8px">${row('الاتجاه المرشح', SIDE[v.side], v.m > 0 ? 'up' : 'dn')}${row('سبب الفرصة', x.ev.ok.length + ' شرط متحقق من ' + (x.ev.ok.length + x.ev.bad.length))}${row('دخول استرشادي', f(v.en, 6))}${row('وقف الخسارة', f(v.st, 6), 'dn')}${row('الهدف 1 (1.5R)', f(v.t1, 6), 'up')}${row('الهدف 2 (3R)', f(v.t2, 6), 'up')}${row('R:R', '1 : 3', 'up')}${row('حجم 24س', bfmt(x.v) + ' $')}</div>
   <div class="row" style="margin-top:8px"><button class="s" data-a="scidea2" data-s="${x.s}">＋ إلى الأفكار</button><button class="s" data-a="sctrade" data-s="${x.s}">＋ إلى الصفقات</button></div></div>`;
 }
 
@@ -1557,8 +1988,8 @@ function scHtml() {
   const hit = r.items.filter((x) => x.ev.pass).sort((a, b) => b.v - a.v), near = r.items.filter((x) => !x.ev.pass && x.ev.bad.length === 1 && x.ev.ok.length).sort((a, b) => b.v - a.v).slice(0, 12);
   ui.sc.map = ui.sc.map || {}; [...hit, ...near].forEach((x) => { ui.sc.map[x.s] = x; });
   const filterNote = r.qSym ? ` · بحث مخصص عن: <b>${esc(r.qSym)}</b>` : ` · نطاق المسح: حتى ${r.total} عملة رائجة/شائعة`;
-  return `<div class="mut" style="font-size:12px">فُحصت ${r.got} من ${r.total} عملة · ${r.c.iv} · الاتجاه: ${SIDE[r.c.side]} · ${hms(r.t)} · المصدر ${esc(r.src)}${filterNote}${JSON.stringify(r.c) !== JSON.stringify(scCfg()) ? ' · <span class="warn">الشروط تغيّرت، أعد البحث</span>' : ''}</div>
-  <h2>فرص مطابقة للشروط (${hit.length})</h2>${hit.length ? `<div class="cards">${hit.map((x) => scCard(x, r.c)).join('')}</div>` : '<div class="card mut">لا توجد عملة حققت كل الشروط الآن. جرّب «الكل» في الاتجاه أو خفّف شروط المؤشرات.</div>'}
+  return `<div class="mut" style="font-size:12px">فُحصت ${r.got} من ${r.total} عملة · النمط: ${esc(STYLE_LABEL[r.c.style] || r.c.style)} · الدخول ${r.c.iv} / الإطار الأكبر ${r.c.htf || '4h'} · الاتجاه: ${SIDE[r.c.side]} · ${hms(r.t)} · المصدر ${esc(r.src)}${filterNote}${JSON.stringify(r.c) !== JSON.stringify(scCfg()) ? ' · <span class="warn">الشروط تغيّرت، أعد البحث</span>' : ''}</div>
+  <h2>فرص مطابقة للشروط (${hit.length})</h2>${hit.length ? `<div class="cards">${hit.map((x) => scCard(x, r.c)).join('')}</div>` : '<div class="card mut">لا توجد عملة حققت كل الشروط الآن. جرّب «الكل» في الاتجاه أو عطّل/خفّف بعض الشروط.</div>'}
   ${near.length ? `<h2>شبه مستوفية (شرط واحد ناقص)</h2><div class="cards">${near.map((x) => scCard(x, r.c)).join('')}</div>` : ''}`;
 }
 
@@ -1566,31 +1997,51 @@ pages.scanner = () => {
   if (!LIVE) return needLive();
   const c = scCfg(), o = (a, cur, lab) => a.map((x) => `<option value="${x}" ${String(x) === String(cur) ? 'selected' : ''}>${lab ? lab[x] : x}</option>`).join('');
   const up = c.side === 'short' ? 'تحت' : 'فوق';
-  const ck = (k, t) => `<label class="ck"><input type="checkbox" data-sc="${k}" ${c[k] ? 'checked' : ''}>${t}</label>`, nm = (k, t, st) => `<label>${t}<input data-sc="${k}" type="number" inputmode="decimal" step="${st || 'any'}" value="${c[k] === '' ? '' : c[k]}"></label>`;
-  const singleBox = ui.sc.single ? singleCardHtml(ui.sc.single, ui.sc.single.c) : '<div class="mut" style="margin-top:8px">اكتب رمز عملة (مثل SOLUSDT أو ETHUSDT) واضغط «فحص العملة» لعرض كامل بياناتها وحكم فرصة الدخول.</div>';
+  const ckToggle = (k, t) => `<label class="ck"><input type="checkbox" data-sc="${k}" ${c[k] !== false ? 'checked' : ''}>${t}</label>`;
+  const ckCond = (k, t) => `<label class="ck"><input type="checkbox" data-sc="${k}" ${c[k] ? 'checked' : ''}>${t}</label>`;
+  const nm = (k, t, st) => `<label>${t}<input data-sc="${k}" type="number" inputmode="decimal" step="${st || 'any'}" value="${c[k] === '' ? '' : c[k]}"></label>`;
+  const singleBox = ui.sc.single ? singleCardHtml(ui.sc.single, ui.sc.single.c) : '<div class="mut" style="margin-top:8px">اكتب رمز عملة (مثل SOLUSDT أو FHEUSDT) واختر أي فريم من 1m إلى 1M واضغط «فحص العملة».</div>';
+
   return `<div class="card">
-    <b>فحص عملة منفصلة</b>
+    <b>فحص عملة منفصلة (كل الفريمات + تنسيق الفريمات)</b>
     <div class="grid" style="margin-top:8px">
-      <label>رمز العملة<input id="sc-sym" value="${esc(ui.sc.sym || '')}" list="pairs" autocapitalize="characters" placeholder="مثال: BTCUSDT أو SOLUSDT"></label>
-      <label>الفاصل الزمني<select id="sc-siv">${o(['5m', '15m', '1h', '4h', '1d'], c.iv)}</select></label>
+      <label>رمز العملة<input id="sc-sym" value="${esc(ui.sc.sym || '')}" list="pairs" autocapitalize="characters" placeholder="مثال: BTCUSDT أو FHEUSDT"></label>
+      <label>فريم الفحص / الدخول<select id="sc-siv">${o(ALL_TFS, c.iv)}</select></label>
+      <label>فريم النظرة العليا / الدعوم<select id="sc-shtf">${o(ALL_TFS, c.htf || '4h')}</select></label>
+      <label>اتجاه الفحص<select id="sc-sside">${o(['both', 'long', 'short'], c.side, SIDE)}</select></label>
     </div>
     <div class="err" id="sc-serr"></div>
     <button class="p" data-a="scansingle">فحص العملة</button>
     <div id="sc-single">${singleBox}</div>
   </div>
-  <div class="card"><div class="row"><b>ماسح السوق (بحث صفقة محددة أو الكل · حتى 100 عملة)</b><span class="mut" style="font-size:12px">تُحفظ تلقائياً</span></div>
-  ${seg([['all_setups', 'فرص متنوعة (الكل)'], ['trend', 'اتجاه صاعد'], ['bounce', 'ارتداد تشبع بيعي'], ['down', 'اتجاه هابط']], '', 'scpre')}
+  <div class="card"><div class="row"><b>ماسح السوق (بحث صفقة محددة أو الكل · حتى 100 عملة)</b><span class="mut" style="font-size:12px">يضبط تلقائياً ويسمح بالتعديل اليدوي</span></div>
+  ${seg([['scalping', 'مضاربة سريعة (Scalping)'], ['swing', 'متوسط المدى (Swing)'], ['position', 'مدى طويل (Long-Term)'], ['bounce', 'ارتداد تشبع بيعي']], c.style, 'scpre')}
   <div class="gf">
     <label>بحث عن عملة/صفقة محددة أو الكل<input id="sc-qsym" value="${esc(ui.sc.qSym || '')}" list="pairs" autocapitalize="characters" placeholder="فارغ = الكل، أو اكتب SOLUSDT"></label>
     <label>الاتجاه<select data-sc="side">${o(['both', 'long', 'short'], c.side, SIDE)}</select></label>
-    <label>الفاصل الزمني<select data-sc="iv">${o(['15m', '1h', '4h', '1d'], c.iv)}</select></label>
+    <label>فريم الدخول (قابل للتعديل)<select data-sc="iv">${o(ALL_TFS, c.iv)}</select></label>
+    <label>فريم الدعوم والمقاومات (قابل للتعديل)<select data-sc="htf">${o(ALL_TFS, c.htf || '4h')}</select></label>
     <label>عدد العملات الرائجة<select data-sc="n">${o([30, 60, 100], c.n)}</select></label>
     <label>نوع المتوسط<select data-sc="ma">${o(['ema', 'sma'], c.ma, { ema: 'EMA', sma: 'SMA' })}</select></label>
   </div>
-  <div style="margin:8px 0">${ck('c50', `السعر ${up} المتوسط 50`)}${ck('c200', `السعر ${up} المتوسط 200`)}${ck('cx', `المتوسط 50 ${up} المتوسط 200`)}</div>
-  <div class="gf">${nm('rmin', 'RSI من')}${nm('rmax', 'RSI إلى')}${nm('vmin', 'الحجم ≥ (× متوسط 20 شمعة)')}${nm('chg', 'زخم 24س ≥ % (باتجاه الصفقة)')}${nm('mv', 'أدنى حجم 24س (مليون $)')}</div>
+  <div style="margin:10px 0;padding-top:8px;border-top:1px dashed var(--bd)">
+    <b>تفعيل أو إقفال الشروط بمرونة:</b>
+    <div class="grid" style="margin-top:6px">
+      ${ckToggle('use50', `شرط المتوسط 50 (${up})`)}
+      ${ckCond('c50', `تأكيد السعر ${up} MA50`)}
+      ${ckCond('c200', `شرط السعر ${up} MA200`)}
+      ${ckCond('cx', `شرط MA50 ${up} MA200`)}
+      ${ckToggle('useRsi', 'شرط مؤشر RSI')}
+      ${ckCond('useMacd', 'شرط مؤشر MACD')}
+      ${ckCond('useVol', 'شرط حجم التداول (Volume)')}
+      ${ckCond('useChg', 'شرط زخم 24 ساعة')}
+      ${ckToggle('useStretch', 'شرط فحص البُعد/التمدد عن المتوسط %')}
+    </div>
+    <label style="margin-top:6px">سلوك MACD عند التفعيل<select data-sc="macdMode">${o(['any', 'cross'], c.macdMode || 'any', { any: 'اتجاه/زخم متوافق', cross: 'تقاطع حديث فقط' })}</select></label>
+  </div>
+  <div class="gf">${nm('rmin', 'RSI من')}${nm('rmax', 'RSI إلى')}${nm('maxStretchPct', 'أقصى بُعد عن المتوسط %')}${nm('vmin', 'الحجم ≥ (× متوسط 20)')}${nm('chg', 'زخم 24س ≥ %')}${nm('mv', 'أدنى حجم 24س (مليون $)')}</div>
   <button class="p" data-a="scan">بحث / مسح الآن</button></div><div id="sc-prog" class="mut"></div><div id="sc">${scHtml()}</div>
-  <div class="mut">يفحص حتى 100 عملة رائجة وعالية السيولة حسب المؤشرات. الوقف 1.5 ATR والأهداف 1.5R و3R مستويات استرشادية للتعليم وليست توصية.</div>`;
+  <div class="mut">ينسّق الفريم الصغير للدخول مع الفريم الأعلى للدعوم والمقاومات والاتجاه العام، مع إمكانية تعديل أي فريم أو شرط يدوياً.</div>`;
 };
 function scanInit() { loadUniverse(); if (!ui.sc.res && !ui.sc.busy && !ui.sc.auto) { ui.sc.auto = 1; act.scan(); } }
 
@@ -1670,22 +2121,31 @@ Object.assign(act, {
     if (err) err.textContent = '';
     if (!okSym(rawSym)) { if (err) err.textContent = 'رمز غير صالح، مثال: BTCUSDT أو SOLUSDT'; return; }
     ui.sc.sym = rawSym;
-    const c = { ...scCfg(), iv: ($('#sc-siv') ? $('#sc-siv').value : scCfg().iv) };
+    const baseCfg = scCfg();
+    const iv = ($('#sc-siv') ? $('#sc-siv').value : baseCfg.iv);
+    const htfIv = ($('#sc-shtf') ? $('#sc-shtf').value : (baseCfg.htf || '4h'));
+    const sideVal = ($('#sc-sside') ? $('#sc-sside').value : baseCfg.side);
+    const c = { ...baseCfg, iv, htf: htfIv, side: sideVal };
     ui.sc.sbusy = true;
-    if (box) box.innerHTML = `<div class="mut" style="margin-top:8px">جارٍ جلب بيانات ${esc(rawSym)} على ${esc(c.iv)}...</div>`;
+    if (box) box.innerHTML = `<div class="mut" style="margin-top:8px">جارٍ فحص ${esc(rawSym)} على ${esc(iv)} وتنسيقه مع ${esc(htfIv)}...</div>`;
     try {
-      const kk = await getK(rawSym, c.iv, 300);
+      const [kk, htfK] = await Promise.all([
+        getK(rawSym, iv, 300),
+        htfIv !== iv ? getK(rawSym, htfIv, 160).catch(() => null) : Promise.resolve(null)
+      ]);
       if (!kk || kk.length < 20) throw new Error('insufficient candles');
       const a = indAll(kk);
-      const pv = pivots(kk.slice(-120));
+      const pvSource = (htfK && htfK.length >= 25) ? htfK.slice(-100) : kk.slice(-120);
+      const pv = pivots(pvSource);
       const resLevel = Math.min(...pv.hs.filter((x) => x > a.p), Infinity);
       const supLevel = Math.max(...pv.ls.filter((x) => x < a.p), -Infinity);
+      const htfInfo = (htfK && htfK.length >= 55) ? analyze(htfK.slice(-120)) : null;
       const u = await loadUniverse();
       const mRow = u && u.rows ? u.rows.find((r) => r.s === rawSym) : null;
       const px = mRow ? mRow.p : (ui.prices[rawSym] || a.p);
       const chg24 = mRow ? mRow.c : ((kk[kk.length - 1].c - kk[Math.max(0, kk.length - 25)].o) / (kk[Math.max(0, kk.length - 25)].o || 1)) * 100;
       const vol24 = mRow ? mRow.v : null;
-      const item = { s: rawSym, p: px, c: chg24, v: vol24, a: { ...a, p: px }, sup: supLevel, res: resLevel, t: Date.now(), c };
+      const item = { s: rawSym, p: px, c: chg24, v: vol24, a: { ...a, p: px }, htf: htfInfo, htfIv, sup: supLevel, res: resLevel, t: Date.now(), c };
       item.ev = evalCond(item, c);
       ui.sc.single = item;
       ui.sc.map = ui.sc.map || {};
@@ -1705,104 +2165,148 @@ Object.assign(act, {
     ui.sc.qSym = qInput;
     const prog = (t) => { const e = $('#sc-prog'); if (e) e.textContent = t; };
     prog('جارٍ تحميل قائمة العملات...');
-    try {
-      const u = await loadUniverse(); if (!u) throw 0;
-      const byS = new Map(u.rows.map((x) => [x.s, x]));
-      let targetList = [];
-      if (qInput) {
-        if (!okSym(qInput)) { prog('رمز غير صالح، اتركه فارغاً للكل أو اكتب رمز مثل SOLUSDT'); ui.sc.busy = false; return; }
-        const found = byS.get(qInput) || { s: qInput, p: ui.prices[qInput] || 0, c: 0, v: 0 };
-        targetList = [found];
-      } else {
-        const lim = Math.min(100, Math.max(10, Number(c.n) || 100));
-        targetList = u.rows.filter((x) => x.v >= (c.mv || 0) * 1e6).sort((a, b) => b.v - a.v).slice(0, lim);
-        const set = new Set(targetList.map((x) => x.s));
-        S.watch.forEach((w) => { if (!set.has(w.symbol) && byS.has(w.symbol)) { targetList.push(byS.get(w.symbol)); set.add(w.symbol); } });
-      }
-      const res = await scanSyms(targetList, c.iv, (d, t) => prog(`جارٍ فحص ${d} من ${t} عملة...`));
-      ui.sc.res = { c, qSym: qInput || '', t: Date.now(), total: targetList.length, got: res.length, src: u.src, items: res.map((x) => ({ ...x, ev: evalCond(x, c) })) };
-      prog('');
-    } catch (e) { prog('تعذر تحميل بيانات السوق. تحقق من الاتصال ثم أعد المحاولة.'); }
-    ui.sc.busy = false; const b = $('#sc'); if (b) b.innerHTML = scHtml();
+    const u = await loadUniverse();
+    if (!u) { prog('تعذر تحميل بيانات السوق.'); ui.sc.busy = false; return; }
+    let list;
+    if (qInput) {
+      if (!okSym(qInput)) { prog('رمز البحث غير صالح، مثال: BTCUSDT'); ui.sc.busy = false; return; }
+      const found = u.rows.find((x) => x.s === qInput);
+      list = [found || { s: qInput, p: ui.prices[qInput] || 0, c: 0, v: 0 }];
+    } else {
+      const mv = (c.mv > 0 ? c.mv : 0) * 1e6;
+      list = u.rows.filter((x) => x.v >= mv).sort((a, b) => b.v - a.v).slice(0, c.n || 60);
+    }
+    prog(`جارٍ فحص ${list.length} عملة على ${c.iv} وتنسيقها مع ${c.htf || '4h'}...`);
+    const raw = await scanSyms(list, c.iv, (d, t) => prog(`جارٍ الفحص ${d} من ${t} (${c.iv})...`));
+    const htfIv = c.htf || '4h';
+    const items = await Promise.all(raw.map(async (x) => {
+      let sup = -Infinity, res = Infinity, htfInfo = null;
+      try {
+        const hk = await getK(x.s, htfIv, 120);
+        if (hk && hk.length >= 20) {
+          const pv = pivots(hk.slice(-100));
+          res = Math.min(...pv.hs.filter((z) => z > x.a.p), Infinity);
+          sup = Math.max(...pv.ls.filter((z) => z < x.a.p), -Infinity);
+          if (hk.length >= 55) htfInfo = analyze(hk);
+        }
+      } catch (e) {}
+      const it = { ...x, sup, res, htf: htfInfo, htfIv };
+      it.ev = evalCond(it, c);
+      return it;
+    }));
+    ui.sc.res = { c, src: u.src, total: list.length, got: items.length, qSym: qInput || '', t: Date.now(), items };
+    ui.sc.busy = false;
+    prog('');
+    const scBox = $('#sc'); if (scBox) scBox.innerHTML = scHtml();
   },
-  scpre(d) { Object.assign(scCfg(), SC_PRE[d.k]); scSave(); render(); },
+  scpre(d) {
+    const p = SC_PRE[d.k]; if (!p) return;
+    Object.assign(scCfg(), p); scSave();
+    render();
+    act.scan();
+  },
+  wchart(d) { ui.ch = { s: d.s, i: ui.ch.i || '1h' }; ui.page = 'charts'; render(); scrollTo(0, 0); },
   scidea2(d) {
-    const x = ui.sc.map && ui.sc.map[d.s], c = (ui.sc.res && ui.sc.res.c) || (x && x.c) || scCfg(); if (!x || !c) return;
-    const v = scLevels(x, c, x.ev && x.ev.side);
-    const newIdeaId = nid();
-    const addedIdea = { kind: 'idea', id: newIdeaId, symbol: x.s, tf: c.iv, side: v.side, entry: pr6(v.en), stop: pr6(v.st), tps: [pr6(v.t1), pr6(v.t2)], sizeMode: 'qty', qty: 0, usd: 0, strategy: 'MA/RSI Scanner', reason: 'فحص عملة (' + SIDE[v.side] + '): ' + (x.ev.ok.length ? x.ev.ok.join('، ') : SIDE[v.side]), note: '', status: 'pending', tpi: 0, trailingStop: pr6(v.st), events: [{ type: 'created', label: 'إضافة من الفحص (معلقة)', price: pr6(v.en), at: Date.now() }], at: Date.now() };
-    S.ideas.unshift(addedIdea);
-    sendTelegramAlert(formatIdeaBriefAlert('فكرة جديدة من الفحص', addedIdea), `sc_idea_${newIdeaId}`);
-    persist('add_scanner_idea'); notify('أُضيفت فكرة ' + x.s + ' (' + SIDE[v.side] + ') إلى الأفكار');
+    const x = ui.sc.map && ui.sc.map[d.s]; if (!x) return;
+    const c = scCfg(), v = scLevels(x, c, x.ev && x.ev.side);
+    const now = Date.now();
+    const newId = nid();
+    const createdIdea = {
+      id: newId, kind: 'idea', symbol: x.s, tf: c.iv, side: v.side, status: 'pending', tpi: 0, trailingStop: v.st,
+      entry: pr6(v.en), stop: pr6(v.st), tps: [pr6(v.t1), pr6(v.t2)],
+      strategy: `فحص ${STYLE_LABEL[c.style] || c.style} (${c.iv}/${c.htf || '4h'})`,
+      reason: x.ev.ok.join(' · '),
+      note: 'استرشادي من ماسح الفرص وفحص العملة',
+      events: [{ type: 'created', label: 'إضافة فكرة من الفاحص', price: pr6(v.en), at: now }],
+      at: now
+    };
+    S.ideas.unshift(createdIdea);
+    sendTelegramAlert(formatIdeaBriefAlert('فكرة جديدة من الفاحص', createdIdea, '', now), `idea_sc_${newId}`);
+    persist('add_idea_scanner');
+    notify('أُضيفت ' + x.s + ' إلى الأفكار');
   },
   sctrade(d) {
-    const x = ui.sc.map && ui.sc.map[d.s], c = (ui.sc.res && ui.sc.res.c) || (x && x.c) || scCfg(); if (!x || !c) return;
-    const v = scLevels(x, c, x.ev && x.ev.side), q = pr6(((S.set.balance || 1000) * 0.01) / v.r);
-    openSheet({ symbol: x.s, tf: c.iv, side: v.side, status: 'pending', sizeMode: 'qty', entry: pr6(v.en), stop: pr6(v.st), tps: [pr6(v.t1), pr6(v.t2)], qty: q, usd: pr6(q * v.en), strategy: 'MA/RSI Scanner', reason: 'فحص عملة (' + SIDE[v.side] + '): ' + (x.ev.ok.length ? x.ev.ok.join('، ') : SIDE[v.side]), notes: '', fees: 0, openedAt: Date.now() });
+    const x = ui.sc.map && ui.sc.map[d.s]; if (!x) return;
+    const c = scCfg(), v = scLevels(x, c, x.ev && x.ev.side);
+    const now = Date.now();
+    openSheet({
+      symbol: x.s, tf: c.iv, side: v.side, status: 'open', sizeMode: 'usd',
+      entry: pr6(v.en), stop: pr6(v.st), tps: [pr6(v.t1), pr6(v.t2)], tpShares: [50, 50],
+      remFactor: 1, realizedPartial: 0, tpi: 0, usd: S.set.balance * 0.1,
+      strategy: `فحص ${STYLE_LABEL[c.style] || c.style} (${c.iv}/${c.htf || '4h'})`,
+      reason: x.ev.ok.join(' · '), fees: 0, openedAt: now, updatedAt: now,
+      events: [{ type: 'from_scanner', label: 'فتح صفقة من الفاحص', price: pr6(v.en), at: now }]
+    });
   },
-  mvtab(d) { ui.mv = d.k; render(); },
-  wchart(d) { ui.ch.s = d.s; go(() => { ui.page = 'charts'; }, true); },
+  mvtab(d) { ui.mv = d.k; render(); if (d.k === 'rsi') rsiRun(); },
+  glref() { ui.glF = 0; ui.mk = null; loadGlobal(1); loadMarket(); },
   calf(d) { ui.cal[d.f] = d.k; paintCal(); },
-  calref() { loadCal(true); loadNews(true); },
-  glref() { loadGlobal(true); loadUniverse(true).then(() => { paintGlobal(); paintMv(); }); },
+  calref() { ui.cal.fail = 0; ui.cal.nfail = 0; loadCal(1); loadNews(1); },
+});
+document.addEventListener('input', (e) => {
+  const k = e.target.dataset && e.target.dataset.sc; if (!k) return;
+  const c = scCfg();
+  if (e.target.type === 'checkbox') c[k] = e.target.checked;
+  else if (e.target.type === 'number') c[k] = e.target.value === '' ? '' : num(e.target.value);
+  else c[k] = e.target.value;
+  scSave();
 });
 document.addEventListener('change', (e) => {
-  const t = e.target, k = t.dataset && t.dataset.sc;
-  if (t.id === 'mv-i') { ui.mvI = t.value; const m = $('#mv'); if (m) m.innerHTML = mvHtml(); rsiRun(); return; }
-  if (!k) return; const c = scCfg();
-  c[k] = t.type === 'checkbox' ? t.checked : t.tagName === 'SELECT' ? (k === 'n' ? +t.value : t.value) : (t.value === '' || isNaN(num(t.value)) ? '' : num(t.value));
-  scSave(); if (t.tagName === 'SELECT' && (k === 'side' || k === 'ma')) render(); else { const b = $('#sc'); if (b && ui.sc.res) b.innerHTML = scHtml(); }
+  if (e.target.id === 'mv-i') { ui.mvI = e.target.value; render(); rsiRun(); }
+  if (e.target.dataset && e.target.dataset.sc) scSave();
 });
 
-applyTheme(); render();
+function sheetTop(title) {
+  return `<div class="sbar"><button class="s back" data-a="cancel" aria-label="رجوع">→ رجوع</button><h1>${title}</h1></div>`;
+}
+function showSheet(el) { el.hidden = false; el.scrollTop = 0; }
+function closeSheet(after) { form = null; ui.ideaForm = null; $('#sheet').hidden = true; if (after) after(); }
+function go(fn, scroll) { fn(); render(); if (scroll) scrollTo(0, 0); }
+const _r = render;
+render = function () {
+  const sh = $('#sheet');
+  if (sh && !sh.hidden && (form || ui.ideaForm)) {
+    const k = form ? (form.id ? 'e:' + form.id : 'n') : ('i:' + (ui.ideaForm.id || 'n'));
+    if (ui.shKey !== k) { ui.shKey = k; sh.innerHTML = form ? sheetHtml(form) : openIdeaHtml(); if (form) preview(); else ideaPrev(); }
+    return;
+  }
+  ui.shKey = null; _r();
+};
+function openIdeaHtml() {
+  const i = ui.ideaForm && ui.ideaForm.id ? S.ideas.find((x) => x.id === ui.ideaForm.id) : null;
+  const t = i || { symbol: 'BTCUSDT', tf: '1h', side: 'long', sizeMode: 'qty', tps: [] };
+  const tps = (t.tps && t.tps.length ? t.tps : ['', '']).map((p) => `<input class="tp" type="number" inputmode="decimal" step="any" value="${p}">`).join('');
+  return sheetTop(i ? 'تعديل فكرة' : 'فكرة جديدة') + `<div class="grid">
+  <label>الزوج<input id="i-sym" value="${esc(t.symbol)}" list="pairs" autocapitalize="characters"></label>
+  <label>الإطار الزمني<select id="i-tf">${['1m', '5m', '15m', '1h', '4h', '1d', '1w', '1M'].map((x) => `<option ${x === t.tf ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+  <label>الاتجاه<select id="i-side"><option value="long" ${t.side === 'long' ? 'selected' : ''}>شراء Long</option><option value="short" ${t.side === 'short' ? 'selected' : ''}>بيع Short</option></select></label><span></span>
+  <label>سعر الدخول<input id="i-en" type="number" inputmode="decimal" step="any" value="${t.entry || ''}"></label>
+  <label>وقف الخسارة<input id="i-st" type="number" inputmode="decimal" step="any" value="${t.stop || ''}"></label></div>
+  <datalist id="pairs">${['BTCUSDT', 'ETHUSDT', 'BNBUSDT', 'SOLUSDT', 'XRPUSDT', 'DOGEUSDT', 'FHEUSDT', 'CLOUSDT'].map((x) => `<option>${x}</option>`).join('')}</datalist>
+  <div class="card" style="margin-top:8px"><div class="row"><b>الأهداف</b><button class="s" data-a="addtp">+ هدف</button></div><div class="grid g3" id="tps">${tps}</div></div>
+  <div class="card"><b>حجم الصفقة</b><div class="grid"><label>طريقة الإدخال<select id="i-sm"><option value="qty" ${t.sizeMode !== 'usd' ? 'selected' : ''}>الكمية (وحدات)</option><option value="usd" ${t.sizeMode === 'usd' ? 'selected' : ''}>الحجم بالدولار USD</option></select></label>
+  <label>الحجم<input id="i-size" type="number" inputmode="decimal" step="any" value="${(t.sizeMode === 'usd' ? t.usd : t.qty) || ''}"></label></div></div>
+  <label>الاستراتيجية<input id="i-str" value="${esc(t.strategy)}"></label><label style="margin-top:8px">سبب الفكرة<textarea id="i-why" rows="2">${esc(t.reason)}</textarea></label>
+  <label style="margin-top:8px">ملاحظة<input id="i-note" value="${esc(t.note)}"></label>
+  <div class="card" id="i-prev" style="margin-top:10px"></div><div class="err" id="i-err"></div>
+  <div class="row"><button class="p" data-a="isave">حفظ الفكرة</button><button class="s" style="margin-top:10px" data-a="cancel">إلغاء</button></div>`;
+}
+act.back = function () { go(() => { ui.page = null; }, true); };
+act.open = function (d) {
+  const it = DIR.flatMap((s) => s[2]).find((x) => x[0] === d.k), tg = it ? it[4] : 'page:' + d.k, [kind, id] = tg.split(':');
+  go(() => { if (kind === 'tab') { ui.tab = id; ui.page = null; } else if (kind === 'soon') { ui.page = 'soon'; ui.soon = id; } else ui.page = id; ui.filter = 'all'; }, true);
+};
+act.del = function (d) { if (ui.del === d.id) { S.trades = S.trades.filter((t) => t.id !== d.id); ui.del = null; persist('del_trade'); render(); } else { ui.del = d.id; const b = document.querySelector(`[data-a="del"][data-id="${d.id}"]`); if (b) b.textContent = 'تأكيد الحذف'; } };
+act.idel = function (d) { if (ui.del === d.id) { S.ideas = S.ideas.filter((i) => i.id !== d.id); ui.del = null; persist('del_idea'); render(); } else { ui.del = d.id; const b = document.querySelector(`[data-a="idel"][data-id="${d.id}"]`); if (b) b.textContent = 'تأكيد الحذف'; } };
+act.reset = function () { if (ui.del === 'all') { saveSnapshot('before_reset'); S.trades = []; S.ideas = []; ui.del = null; persist(); render(); } else { ui.del = 'all'; const b = document.querySelector('[data-a="reset"]'); if (b) b.textContent = 'تأكيد: حذف كل البيانات'; } };
+
 if (LIVE) {
-  tick(true);
-  setInterval(() => { tick(); }, 5000);
-  addEventListener('online', () => tick(true));
-  addEventListener('focus', () => tick(true));
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tick(true); });
-}
-setInterval(() => { if (ui.tab === 'home' && !ui.page && $('#sheet').hidden) render(); }, 60000);
-
-const scrollMap = {}; let pend = null;
-try { history.scrollRestoration = 'manual'; } catch (e) {}
-const snap = () => ({ t: ui.tab, p: ui.page, s: ui.soon });
-const stKey = (s) => (s && s.p ? 'p:' + s.p + (s.p === 'soon' ? s.s : '') : 't:' + ((s && s.t) || 'home'));
-const curKey = () => stKey(snap());
-const sheetTop = (t) => `<div class="sbar"><button class="s back" data-a="cancel" aria-label="رجوع">→ رجوع</button><h1>${t}</h1></div>`;
-function go(mut, top) {
-  scrollMap[curKey()] = window.scrollY; mut();
-  const st = snap(); if (stKey(history.state) !== stKey(st)) history.pushState(st, '');
-  render(); restoreY(top ? 0 : (scrollMap[curKey()] || 0));
-}
-function showSheet(s) { if (s.hidden) history.pushState({ ...snap(), sh: 1 }, ''); s.hidden = false; s.scrollTop = 0; }
-function closeSheet(after) {
-  const s = $('#sheet'), was = !s.hidden; form = null; ui.ideaForm = null; s.hidden = true;
-  if (was && history.state && history.state.sh) { pend = after || null; history.back(); } else if (after) after();
-}
-addEventListener('popstate', (e) => {
-  const st = e.state || { t: 'home', p: null, s: null }, s = $('#sheet'), fn = pend; pend = null;
-  if (!s.hidden) { form = null; ui.ideaForm = null; s.hidden = true; }
-  if (stKey(st) !== curKey()) { scrollMap[curKey()] = window.scrollY; ui.tab = st.t; ui.page = st.p; ui.soon = st.s; render(); restoreY(scrollMap[curKey()] || 0); }
-  else if (!fn) render();
-  if (fn) fn();
-});
-function restoreY(y) { window.scrollTo(0, y); ui.pendY = y > 0 ? y : null; clearTimeout(ui.pyT); ui.pyT = setTimeout(() => { ui.pendY = null; }, 6000); }
-function settle() { if (ui.pendY != null && document.documentElement.scrollHeight - innerHeight >= ui.pendY - 1) { window.scrollTo(0, ui.pendY); ui.pendY = null; } }
-new MutationObserver(settle).observe($('#v'), { childList: true, subtree: true });
-['wheel', 'touchstart', 'keydown'].forEach((n) => addEventListener(n, () => { ui.pendY = null; }, { passive: true }));
-history.replaceState(snap(), '');
-setInterval(updateLive, 2000);
-Object.assign(act, {
-  tab(d) { if (!ui.page && ui.tab === d.k) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; } go(() => { ui.tab = d.k; ui.page = null; ui.del = null; }, false); },
-  back() { if (history.state && history.state.p) history.back(); else go(() => { ui.page = null; }, false); },
-  open(d) {
-    const it = DIR.flatMap((s) => s[2]).find((x) => x[0] === d.k), tg = it ? it[4] : 'page:' + d.k, [kind, id] = tg.split(':');
-    go(() => { if (kind === 'tab') { ui.tab = id; ui.page = null; } else if (kind === 'soon') { ui.page = 'soon'; ui.soon = id; } else ui.page = id; ui.filter = 'all'; }, kind !== 'tab');
-  },
-  cancel() { closeSheet(); },
-});
+  applyTheme(); applyBg(); render(); tick(true);
+  setInterval(() => tick(false), 5000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(true); });
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.__inst = e; });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+} else { applyTheme(); applyBg(); render(); }
 </script>
-<script>if('serviceWorker' in navigator&&location.protocol.indexOf('http')===0)navigator.serviceWorker.register('sw.js').catch(function(){});window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__inst=e;});</script>
 </body>
 </html>
