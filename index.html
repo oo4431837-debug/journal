@@ -138,6 +138,11 @@ html,body,main,#v,#sheet,.card,.cards,.cols,.grid,.gf,.mbar,.seg,.row,.li,.wrap,
  .in .conn{max-width:none;font-size:11.5px;white-space:nowrap}
  .seg button{white-space:nowrap}
 }
+
+/* تحسينات قائمة المتابعة والشارت التفاعلي مع الحفاظ على تخطيط الأجهزة */
+.watch-table{display:grid;gap:8px}.watch-head,.watch-item{display:grid;grid-template-columns:minmax(120px,1.4fr) minmax(90px,1fr) minmax(72px,.8fr) 86px;gap:8px;align-items:center}.watch-head{padding:0 10px;color:var(--mut);font-size:11px}.watch-item{padding:10px;border:1px solid var(--bd);border-radius:12px;background:var(--card);min-width:0}.watch-item .coin{display:flex;align-items:center;gap:8px;min-width:0}.watch-item .coin b{display:block}.watch-item .coin small{display:block;color:var(--mut);font-size:11px}.watch-item .spark{width:82px;height:28px}.watch-actions{display:flex;gap:5px;flex-wrap:wrap}.watch-actions button{font-size:11px;padding:5px 7px;min-height:32px}.chart-interactive{position:relative;touch-action:pan-y;user-select:none}.chart-interactive svg{display:block;height:220px;overflow:visible;touch-action:pan-y}.chart-readout{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:7px 9px;margin:6px 0;border:1px solid var(--bd);border-radius:9px;background:rgba(7,19,36,.48);font-size:12px}.chart-readout b{color:var(--ac)}.idea-report-list{display:grid;gap:8px}.idea-report-row{border:1px solid var(--bd);border-radius:10px;padding:10px;background:var(--card)}
+@media(max-width:620px){.watch-head{display:none}.watch-item{grid-template-columns:minmax(0,1fr) minmax(95px,.9fr);gap:8px}.watch-item .watch-change{grid-column:2;grid-row:2}.watch-item .spark{grid-column:1;grid-row:2;width:100%;max-width:120px}.watch-item .watch-actions{grid-column:1/-1}.watch-item .watch-price{text-align:end}.chart-interactive svg{height:190px}}
+@media(min-width:621px) and (max-width:899px){.watch-head,.watch-item{grid-template-columns:minmax(120px,1.3fr) minmax(90px,1fr) 80px 76px}}
 </style>
 </head>
 <body>
@@ -288,6 +293,7 @@ function formatTradeDetailsAlert(title, t, extraLine = '') {
 
   const lines = [
     `📌 <b>${title}</b>`,
+    `${t.paper ? '<b>🧪 صفقة افتراضية / تجريبية — ليست صفقة حقيقية ولا تنفّذ على حسابك الحقيقي</b>' : '<b>🔴 صفقة حقيقية</b>'}`,
     `<i>[تنبيه صفقة — وليس فكرة]</i>`,
     ``,
     `👤 <b>الحساب:</b> <code>${esc(accountLabel())}</code>`,
@@ -771,13 +777,13 @@ function capitalPageHtml() {
 }
 const pages = {
   trades: () => tradesHtml(false),
-  paper() { const s = stats(true); return `<div class="mut">حساب تجريبي منفصل: لا تدخل صفقاته في إحصاءاتك الحقيقية. علّم الصفقة بخيار تداول افتراضي عند إضافتها.</div>${tradesHtml(true)}${s.rows.length ? statsHtml(true) : ''}`; },
+  paper() { const s = stats(true), all = S.trades.filter((t) => !!t.paper), open = all.filter((t) => t.status === 'open').length, pending = all.filter((t) => t.status === 'pending').length, wins = s.rows.filter((x) => x.pnl > 0).length, losses = s.rows.filter((x) => x.pnl < 0).length, lev = all.filter((t) => +t.lev > 0), avgLev = lev.length ? lev.reduce((a,t)=>a+(+t.lev),0)/lev.length : null, margin = all.reduce((a,t)=>a+(+t.margin || (+t.lev>0 && +t.usd>0 ? +t.usd/+t.lev : 0)),0), marginTrades=all.filter(t=>+t.margin>0 || (+t.lev>0 && +t.usd>0)).length; return `<div class="card"><div class="row"><b>لوحة أداء التداول الافتراضي</b><span class="tag">منفصل عن الحقيقي</span></div><div class="grid">${[['إجمالي التجريبي',all.length],['مفتوحة',open],['معلقة',pending],['مغلقة',s.rows.length],['رابحة',wins],['خاسرة',losses],['نسبة الفوز',s.R.win==null?'-':f(s.R.win*100,1)+'%'],['صافي الربح/الخسارة',f(s.P.net)+' $'],['متوسط الرافعة',avgLev==null?'-':f(avgLev,1)+'x'],['الهامش المستخدم',marginTrades?f(margin)+' $':'-']].map((x)=>`<div class="stc"><span>${x[0]}</span><b>${x[1]}</b></div>`).join('')}</div><div class="mut" style="margin-top:8px">أدخل الرافعة اختيارياً عند تسجيل الصفقة الافتراضية ليُحسب الهامش المستخدم (قيمة المركز ÷ الرافعة). الصفقات القديمة التي لا تحتوي على رافعة لا تدخل في متوسط الرافعة.</div></div>${tradesHtml(true)}${s.rows.length ? statsHtml(true) : ''}`; },
   stats: () => statsHtml(false),
   calc: () => calcHtml(),
   sessions: () => `<div class="card">${sessions()}</div><div class="mut">سوق الكريبتو يعمل على مدار الساعة. الجلسات تؤثر في السيولة والتذبذب فقط. بالتوقيت العالمي وتقريبية.</div>`,
   strategies() { const s = stats(); return s.byStr.length ? `<div class="card wrap"><table><tr><th>الاستراتيجية</th><th>صفقات</th><th>ربح%</th><th>R</th><th>$</th></tr>${s.byStr.map((x) => `<tr><td>${esc(x.k)}</td><td>${x.R.n}</td><td>${x.R.win == null ? '-' : f(x.R.win * 100, 0)}</td><td class="${cls(x.R.net)}">${f(x.R.net)}</td><td class="${cls(x.P.net)}">${f(x.P.net)}</td></tr>`).join('')}</table></div><div class="mut">سجّل اسم الاستراتيجية في كل صفقة لتظهر هنا.</div>` : '<div class="card mut">أغلق صفقات وسجّل لها استراتيجية لتظهر المقارنة.</div>'; },
-  watch() { return `<div class="card"><div class="grid"><label>الرمز<input id="w-sym" value="BTCUSDT" autocapitalize="characters"></label><label>مستوى مهم<input id="w-lv" type="number" inputmode="decimal" step="any"></label></div><label style="margin-top:8px">ملاحظة<input id="w-note"></label><div class="err" id="w-err"></div><button class="p" data-a="wadd">إضافة للمتابعة</button></div>
-    ${S.watch.map((w) => `<div class="card"><div class="row"><b>${esc(w.symbol)}</b><span><button class="s" data-a="wchart" data-s="${w.symbol}">مؤشرات</button> <button class="s" data-a="wdel" data-id="${w.id}">حذف</button></span></div><div class="mut">${w.level ? 'مستوى ' + f(w.level, 6) : ''} · السعر <b class="num" data-px="${w.symbol}">-</b> ${esc(w.note)}</div></div>`).join('') || '<div class="card mut">القائمة فارغة.</div>'}<div class="mut">الأسعار تتحدّث تلقائياً كل 5 ثوانٍ عند فتح الصفحة من الرابط العام.</div>`; },
+  watch() { return `<div class="card"><div class="grid"><label>رمز العملة<input id="w-sym" value="BTCUSDT" autocapitalize="characters" placeholder="مثال BTCUSDT"></label><label>مستوى مهم<input id="w-lv" type="number" inputmode="decimal" step="any"></label></div><label style="margin-top:8px">ملاحظة<input id="w-note"></label><div class="err" id="w-err"></div><button class="p" data-a="wadd">+ إضافة عملة للمتابعة</button></div>
+    <div class="card"><div class="row"><b>قائمة متابعة العملات</b><span class="tag" data-watch-status>بيانات السوق</span></div><div class="mut" style="margin:5px 0 10px">اضغط على اسم العملة لفتح الشارت، أو استخدم فحص العملة للتحليل الفني.</div><div class="watch-table"><div class="watch-head"><span>العملة</span><span>السعر الحالي</span><span>التغير 24س</span><span>الحركة</span></div>${S.watch.map((w) => `<div class="watch-item" data-watch-row="${esc(w.symbol)}"><div class="coin"><button class="s" style="padding:4px 8px" data-a="wchart" data-s="${esc(w.symbol)}"><b>${esc(w.symbol.replace(/USDT$/,''))}</b></button><span><small>${esc(w.symbol)}</small>${w.level ? `<small>مستوى ${f(w.level,6)}</small>` : ''}</span></div><div class="watch-price"><b class="num" data-px="${esc(w.symbol)}">-</b><small class="mut">USDT</small></div><div class="watch-change"><b data-wchg="${esc(w.symbol)}" class="mut">--</b></div><div><svg class="spark" data-spark="${esc(w.symbol)}" viewBox="0 0 82 28" preserveAspectRatio="none"><polyline points="0,14 82,14" fill="none" stroke="var(--mut)" stroke-width="1.5"/></svg></div><div class="watch-actions"><button class="s" data-a="wscan" data-s="${esc(w.symbol)}">فحص العملة</button><button class="s" data-a="wchart" data-s="${esc(w.symbol)}">الشارت</button><button class="s" data-a="wdel" data-id="${w.id}">حذف</button></div></div>`).join('') || '<div class="mut">القائمة فارغة. أضف عملة للبدء.</div>'}</div></div><div class="mut">الأسعار والتغير اليومي من بيانات Binance المتاحة. الرسوم المصغرة تُحمّل عند فتح القائمة. قد لا تتوفر بعض الأزواج.</div>`; },
   alerts() { return `<div class="card"><div class="grid"><label>الرمز<input id="al-sym" value="BTCUSDT" autocapitalize="characters"></label><label>السعر المستهدف<input id="al-lv" type="number" inputmode="decimal" step="any"></label></div>
     <label style="margin-top:8px">الاتجاه<select id="al-dir"><option value="up">عند الصعود إلى المستوى</option><option value="down">عند الهبوط إلى المستوى</option></select></label><div class="err" id="al-err"></div><button class="p" data-a="aladd">إضافة تنبيه</button></div>
     ${S.alerts.map((a) => `<div class="card"><div class="row"><b>${esc(a.symbol)} ${a.dir === 'up' ? '↑' : '↓'} ${f(a.level, 6)} ${a.fired ? '<span class="tag up">أُطلق ✓</span>' : ''}</b><button class="s" data-a="aldel" data-id="${a.id}">حذف</button></div>${a.at ? `<div class="mut" style="font-size:11.5px">أُضيف: ${fmtDateTime(a.at)}${a.firedAt ? ' · أُطلق: ' + fmtDateTime(a.firedAt) : ''}</div>` : ''}</div>`).join('') || '<div class="card mut">لا تنبيهات.</div>'}<div class="mut">${LIVE ? 'تُفحص الأسعار كل 5 ثوانٍ والتطبيق نشط؛ للإرسال والتطبيق مغلق تماماً يُربط بـ Cloudflare Worker Cron.' : 'تُحفظ هنا وتُفحص عند فتح التطبيق من الرابط العام.'}</div>`; },
@@ -789,7 +795,7 @@ const pages = {
     return `<div class="card"><div class="grid g3"><label>الرصيد الابتدائي<input data-g="start" type="number" inputmode="decimal" value="${g.start}"></label><label>أقصى خسارة يومية %<input data-g="daily" type="number" inputmode="decimal" value="${g.daily}"></label><label>أقصى تراجع كلي %<input data-g="total" type="number" inputmode="decimal" value="${g.total}"></label></div><label style="margin-top:8px">هدف الربح %<input data-g="target" type="number" inputmode="decimal" value="${g.target}"></label></div>
     <div class="card"><div class="row"><b>الرصيد التقديري</b><b class="${cls(eq - g.start)}">${f(eq)} $</b></div>${bar('الخسارة اليومية', dl, g.daily)}${bar('التراجع الكلي', tl, g.total)}${bar('التقدم نحو الهدف', pr, g.target, true)}${dl >= g.daily || tl >= g.total ? '<div class="err">تجاوزت أحد الحدود. أوقف التداول وراجع خطتك.</div>' : ''}</div><div class="mut">الحساب من صفقاتك المغلقة في الدفتر فقط، وقد تختلف قواعد شركتك الممولة في طريقة القياس.</div>`; },
   idealog: () => S.ideas.length ? S.ideas.slice().sort((a, b) => b.at - a.at).map((i) => `<div class="card row"><span><b>${esc(i.symbol)}</b> ${i.side === 'long' ? 'BUY' : 'SELL'} <span class="tag ${ICOL[i.status]}">${ISTAT[i.status]}</span>${(i.events && i.events.length) ? `<div class="mut">${esc(i.events[i.events.length - 1].label)} @ ${f(i.events[i.events.length - 1].price, 6)}</div>` : ''}<div class="mut">${fmtDateTime(i.at)}</div></span><b class="${cls(ideaR(i))}">${f(ideaR(i))}R</b></div>`).join('') : '<div class="card mut">لا أفكار بعد.</div>',
-  ideaperf() { const c = S.ideas.filter((i) => ['target', 'stopped'].includes(i.status)); if (!c.length) return '<div class="card mut">تظهر الإحصاءات بعد إغلاق فكرة بتحقق الهدف أو ضرب الوقف.</div>'; const s = sum(c.map(ideaR)); return `<div class="grid">${[['أفكار محسومة', s.n], ['نسبة التحقق', f(s.win * 100, 1) + '%'], ['صافي R', f(s.net) + 'R'], ['أقصى تراجع', f(s.dd) + 'R']].map((x) => `<div class="card"><div class="mut">${x[0]}</div><div class="big">${x[1]}</div></div>`).join('')}</div>`; },
+  ideaperf() { const all=S.ideas||[], done=all.filter(i=>['target','stopped','expired'].includes(i.status)), wins=done.filter(i=>ideaR(i)>0), losses=done.filter(i=>ideaR(i)<0), flat=done.filter(i=>ideaR(i)===0), evs=done.flatMap(i=>Array.isArray(i.events)?i.events:[]), tpCount=(n)=>evs.filter(e=>e.type==='tp_'+n).length, stopCount=evs.filter(e=>e.type==='stop_hit').length, trailMoves=evs.filter(e=>/^trail_move_/.test(e.type)).length, trailHits=evs.filter(e=>e.type==='trailing_hit').length, vals=done.map(ideaR), ss=sum(vals), totalP=vals.filter(x=>x>0).reduce((a,b)=>a+b,0), totalL=-vals.filter(x=>x<0).reduce((a,b)=>a+b,0), usdNet=done.reduce((a,i)=>a+ideaR(i)*Math.abs((i.entry||0)-(i.stop||0))*(i.qty||0),0), avgW=wins.length?totalP/wins.length:0, avgL=losses.length?totalL/losses.length:0, bySym={}; done.forEach(i=>{(bySym[i.symbol]||(bySym[i.symbol]=[])).push(ideaR(i));}); const rank=Object.entries(bySym).map(([k,v])=>({k,n:v.length,r:v.reduce((a,b)=>a+b,0)})).sort((a,b)=>b.r-a.r); const detail=all.slice().sort((a,b)=>(b.at||0)-(a.at||0)).map(i=>{const ev=Array.isArray(i.events)?i.events:[], hits=ev.filter(e=>/^tp_\d+$/.test(e.type)).length, stop=ev.some(e=>e.type==='stop_hit'), trail=ev.some(e=>e.type==='trailing_hit'), result=ideaR(i); return `<div class="idea-report-row"><div class="row"><b>${esc(i.symbol)} · ${i.side==='long'?'شراء':'بيع'}</b><span class="tag ${ICOL[i.status]||''}">${ISTAT[i.status]||i.status}</span></div><div class="grid" style="margin-top:7px"><div class="mut">الأهداف المحققة: <b>${hits}/${(i.tps||[]).length}</b></div><div class="mut">وقف أصلي: <b class="${stop?'dn':'up'}">${stop?'ضُرب':'لم يُضرب'}</b></div><div class="mut">وقف متحرك: <b>${trail?'ضُرب':(ev.some(e=>/^trail_move_/.test(e.type))?'تفعّل ولم يُضرب':'لم يتفعّل')}</b></div><div class="mut">النتيجة: <b class="${cls(result)}">${f(result,2)}R</b></div></div><details style="margin-top:7px"><summary class="mut">سجل الأحداث والتوقيت</summary>${ev.slice().sort((a,b)=>(a.at||0)-(b.at||0)).map(e=>`<div class="mut">${esc(e.label||e.type)} · ${e.price!=null?f(e.price,6):'-'} · ${fmtDateTime(e.at)}</div>`).join('')||'<div class="mut">لا يوجد سجل أحداث محفوظ.</div>'}</details></div>`;}).join(''); return `<div class="card"><div class="row"><b>التقرير الشامل لأداء الأفكار</b><span class="tag">${all.length} فكرة</span></div><div class="grid" style="margin-top:8px">${[['إجمالي الأفكار',all.length],['محسومة',done.length],['نشطة / معلقة',all.filter(i=>!['target','stopped','expired'].includes(i.status)).length],['رابحة',wins.length],['خاسرة',losses.length],['نسبة النجاح',(wins.length+losses.length)?f(wins.length/(wins.length+losses.length)*100,1)+'%':'-'],['نسبة الخسارة',(wins.length+losses.length)?f(losses.length/(wins.length+losses.length)*100,1)+'%':'-'],['تعادل',flat.length],['تحقق TP1',tpCount(1)],['تحقق TP2',tpCount(2)],['تحقق TP3',tpCount(3)],['ضرب الوقف الأصلي',stopCount],['تفعيل الوقف المتحرك',trailMoves],['ضرب الوقف المتحرك',trailHits],['متوسط الربح',wins.length?f(avgW,2)+'R':'-'],['متوسط الخسارة',losses.length?f(avgL,2)+'R':'-'],['إجمالي الأرباح',f(totalP,2)+'R'],['إجمالي الخسائر',f(totalL,2)+'R'],['صافي R',f(ss.net,2)+'R'],['صافي تقديري بالدولار',f(usdNet,2)+' $'],['أقصى تراجع',f(ss.dd,2)+'R']].map(x=>`<div class="stc"><span>${x[0]}</span><b>${x[1]}</b></div>`).join('')}</div></div><div class="card"><b>الأداء حسب العملة</b>${rank.length?`<div class="wrap"><table><tr><th>العملة</th><th>الأفكار</th><th>صافي R</th></tr>${rank.map(x=>`<tr><td>${esc(x.k)}</td><td>${x.n}</td><td class="${cls(x.r)}">${f(x.r,2)}R</td></tr>`).join('')}</table></div>`:'<div class="mut">لا توجد نتائج محسومة بعد.</div>'}</div><h2>تفاصيل كل فكرة</h2><div class="idea-report-list">${detail||'<div class="card mut">لا توجد أفكار مسجلة.</div>'}</div>`; },
   risk: () => guide(['خاطر بنسبة ثابتة وصغيرة من الرصيد في كل صفقة، وكثيرون يختارون بين 0.5% و2%.', 'حدّد وقف الخسارة قبل الدخول ولا تحركه ضد صفقتك.', 'اجعل نسبة العائد إلى المخاطرة معقولة، فنسبة 1:2 تحتاج نسبة ربح أقل من 34% للتعادل قبل الرسوم.', 'الرافعة العالية تقرّب سعر التصفية من الدخول. تأكد أن الوقف قبل التصفية.', 'ضع سقفاً للخسارة اليومية وتوقف عند بلوغه.']),
   copy: () => guide(['راجع سجل المتداول لفترة طويلة وليس نتائج أسابيع قليلة.', 'انظر إلى أقصى تراجع وليس إلى الربح فقط.', 'افهم حجم المخاطرة التي ستتحملها في حسابك وليس في حسابه.', 'ابدأ بمبلغ صغير وراقب الفروق في التنفيذ والرسوم.', 'لا تثق بوعود أرباح مضمونة. تحقق من ترخيص الجهة وشروطها.']),
   soon() { return `<div class="card"><b>قريباً</b><p class="mut">${SOON[ui.soon] || 'هذه الميزة قيد التطوير.'}</p></div>`; },
@@ -921,7 +927,7 @@ function sheetHtml(t) {
   <div class="card" style="margin-top:8px"><div class="row"><b>الأهداف ونسب الكمية (%)</b><button class="s" data-a="addtp">+ هدف</button></div><div class="mut" style="font-size:12px">لو هدف واحد يغلق الصفقة بالكامل، ولو أكثر من هدف يُنقل الوقف للدخول بعد الهدف الأول وتُوزّع الكمية حسب النسب.</div><div id="tps">${renderTpListHtml(t.tps, shares)}</div></div>
   <div class="card"><b>حجم الصفقة</b><div class="seg"><button class="${t.sizeMode === 'qty' ? 'on' : ''}" data-a="smode" data-k="qty">الكمية</button><button class="${t.sizeMode === 'usd' ? 'on' : ''}" data-a="smode" data-k="usd">الدولار USD</button></div>
   <div class="grid"><label id="f-sl">${t.sizeMode === 'usd' ? 'الحجم (USD)' : 'الكمية (وحدات)'}<input id="f-size" type="number" inputmode="decimal" step="any" value="${(t.sizeMode === 'usd' ? t.usd : t.qty) || ''}"></label>
-  <label>الرسوم (USD)<input id="f-fees" type="number" inputmode="decimal" step="any" value="${t.fees || 0}"></label></div></div>
+  <label>الرسوم (USD)<input id="f-fees" type="number" inputmode="decimal" step="any" value="${t.fees || 0}"></label><label id="f-lev-wrap" ${t.paper ? '' : 'hidden'}>الرافعة الافتراضية (اختياري)<input id="f-lev" type="number" inputmode="decimal" min="1" step="any" value="${t.lev || ''}" placeholder="مثال 5"></label></div></div>
   <label id="f-exw" ${t.status === 'closed' ? '' : 'hidden'}>سعر الخروج الفعلي<input id="f-ex" type="number" inputmode="decimal" step="any" value="${t.exit || ''}"></label>
   <label style="margin-top:8px">الاستراتيجية<input id="f-str" list="strs" value="${esc(t.strategy)}"></label><datalist id="strs">${[...new Set(S.trades.map((x) => x.strategy).filter(Boolean))].map((x) => `<option>${esc(x)}</option>`).join('')}</datalist>
   <label style="margin-top:8px">سبب الدخول<textarea id="f-why" rows="2">${esc(t.reason)}</textarea></label>
@@ -953,6 +959,7 @@ function readForm() {
     tpShares,
     sizeMode: mode,
     fees: num(g('f-fees')) || 0,
+    lev: $('#f-lev') ? (num($('#f-lev').value) || null) : (form.lev || null),
     exit: g('f-status') === 'closed' ? num(g('f-ex')) : null,
     strategy: g('f-str').trim(),
     reason: g('f-why').trim(),
@@ -961,6 +968,7 @@ function readForm() {
   };
   t.qty = mode === 'qty' ? sz : sz / en;
   t.usd = mode === 'usd' ? sz : sz * en;
+  t.margin = t.paper && t.lev > 0 ? t.usd / t.lev : (form.margin || null);
   return t;
 }
 function preview() {
@@ -1674,8 +1682,29 @@ function chartSvg(k) {
   const n = k.length, W = 300, H = 150, hi = Math.max(...k.map((x) => x.h)), lo = Math.min(...k.map((x) => x.l)), y = (v) => 4 + ((hi - v) / (hi - lo || 1)) * (H - 8), cw = W / n;
   const e20 = ema(k.map((x) => x.c), 20), e50 = ema(k.map((x) => x.c), 50);
   const line = (a, col) => `<polyline fill="none" stroke="${col}" stroke-width="1" points="${a.map((v, i) => (v == null ? '' : `${(i + 0.5) * cw},${y(v)}`)).filter(Boolean).join(' ')}"/>`;
-  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:190px">${k.map((x, i) => { const c = x.c >= x.o ? 'var(--up)' : 'var(--dn)', cx = (i + 0.5) * cw; return `<line x1="${cx}" x2="${cx}" y1="${y(x.h)}" y2="${y(x.l)}" stroke="${c}" stroke-width=".6"/><rect x="${cx - cw * 0.35}" y="${Math.min(y(x.o), y(x.c))}" width="${cw * 0.7}" height="${Math.max(0.6, Math.abs(y(x.o) - y(x.c)))}" fill="${c}"/>`; }).join('')}${line(e20, 'var(--ac)')}${line(e50, '#e0a030')}</svg>`;
+  const candles=k.map(x=>({t:x.t,o:x.o,h:x.h,l:x.l,c:x.c}));
+  return `<div class="chart-interactive" data-chart-wrap><div class="chart-readout" data-chart-readout><b>حرّك المؤشر فوق الشموع</b><span>السعر والوقت وبيانات OHLC ستظهر هنا</span></div><svg data-chart-svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-label="مخطط شموع تفاعلي">${k.map((x, i) => { const c = x.c >= x.o ? 'var(--up)' : 'var(--dn)', cx = (i + 0.5) * cw; return `<line x1="${cx}" x2="${cx}" y1="${y(x.h)}" y2="${y(x.l)}" stroke="${c}" stroke-width=".8"/><rect x="${cx - cw * 0.35}" y="${Math.min(y(x.o), y(x.c))}" width="${cw * 0.7}" height="${Math.max(0.6, Math.abs(y(x.o) - y(x.c)))}" fill="${c}"/>`; }).join('')}${line(e20, 'var(--ac)')}${line(e50, '#e0a030')}<line data-cross-x x1="0" x2="0" y1="0" y2="${H}" stroke="var(--tx)" stroke-dasharray="3 3" opacity=".75"/><line data-cross-y x1="0" x2="${W}" y1="0" y2="0" stroke="var(--tx)" stroke-dasharray="3 3" opacity=".75"/><rect x="0" y="0" width="${W}" height="${H}" fill="transparent" pointer-events="all"/></svg><div hidden data-chart-candles="${esc(JSON.stringify(candles))}"></div></div>`;
 }
+
+function attachChartCrosshair(root) {
+  const wrap=root.querySelector('[data-chart-wrap]'), svg=root.querySelector('[data-chart-svg]'), out=root.querySelector('[data-chart-readout]'), dataEl=root.querySelector('[data-chart-candles]');
+  if(!wrap||!svg||!out||!dataEl)return;
+  let candles=[]; try{candles=JSON.parse(dataEl.dataset.candles||'[]')}catch(e){}
+  const vx=svg.querySelector('[data-cross-x]'), vy=svg.querySelector('[data-cross-y]');
+  const update=(ev)=>{if(!candles.length)return;const r=svg.getBoundingClientRect(), x=Math.max(0,Math.min(300,(ev.clientX-r.left)/r.width*300)), y=Math.max(0,Math.min(150,(ev.clientY-r.top)/r.height*150)), idx=Math.max(0,Math.min(candles.length-1,Math.floor(x/300*candles.length))), c=candles[idx]; if(!c)return; const d=new Date(c.t); out.innerHTML=`<b>${fmtDateTime(c.t)}</b><span>فتح ${f(c.o,6)}</span><span class="up">أعلى ${f(c.h,6)}</span><span class="dn">أدنى ${f(c.l,6)}</span><span>إغلاق <b>${f(c.c,6)}</b></span>`; const cx=(idx+.5)*(300/candles.length); vx.setAttribute('x1',cx);vx.setAttribute('x2',cx);vy.setAttribute('y1',y);vy.setAttribute('y2',y);};
+  svg.addEventListener('pointermove',update,{passive:true}); svg.addEventListener('pointerdown',update,{passive:true});
+  svg.addEventListener('pointerleave',()=>{out.innerHTML='<b>حرّك المؤشر فوق الشموع</b><span>السعر والوقت وبيانات OHLC ستظهر هنا</span>';vx.setAttribute('x1',0);vx.setAttribute('x2',0);vy.setAttribute('y1',0);vy.setAttribute('y2',0);});
+}
+async function loadWatchMarket() {
+  if(!LIVE||ui.page!=='watch'||!S.watch.length)return;
+  const syms=[...new Set(S.watch.map(w=>w.symbol))];
+  try{const rows=await tmo(BN+'/api/v3/ticker/24hr?symbols='+symQ(syms),9000);const map=new Map(rows.map(x=>[x.symbol,x]));
+    syms.forEach(sym=>{const x=map.get(sym), ch=$$('[data-wchg]').find(e=>e.dataset.wchg===sym);if(ch&&x){const v=+x.priceChangePercent;ch.textContent=(v>0?'+':'')+f(v,2)+'%';ch.className=v>=0?'up':'dn';}});
+  }catch(e){const st=$('[data-watch-status]');if(st)st.textContent='تعذر تحديث بعض البيانات';}
+  await Promise.all(syms.slice(0,12).map(async sym=>{try{const rows=await getK(sym,'1h',24), vals=rows.map(x=>x.c), lo=Math.min(...vals),hi=Math.max(...vals), pts=vals.map((v,i)=>`${(i/Math.max(1,vals.length-1))*82},${25-((v-lo)/(hi-lo||1))*22}`).join(' '), el=$$('[data-spark]').find(e=>e.dataset.spark===sym);if(el)el.innerHTML=`<polyline points="${pts}" fill="none" stroke="${vals.at(-1)>=vals[0]?'var(--up)':'var(--dn)'}" stroke-width="1.8"/>`;}catch(e){}}));
+  const st=$('[data-watch-status]');if(st)st.textContent='تحديث 24 ساعة';
+}
+
 function analyze(k) {
   const c = k.map((x) => x.c), e20 = ema(c, 20), e50 = ema(c, 50), r = rsi(c, 14), a = atr(k.map((x) => x.h), k.map((x) => x.l), c, 14), n = c.length - 1, p = c[n], pv = pivots(k.slice(-120));
   const cross = (() => { for (let j = n; j > n - 3; j--) { if (e20[j] == null || e50[j] == null || e20[j - 1] == null || e50[j - 1] == null) continue; if (e20[j - 1] <= e50[j - 1] && e20[j] > e50[j]) return 'up'; if (e20[j - 1] >= e50[j - 1] && e20[j] < e50[j]) return 'down'; } return null; })();
@@ -1689,7 +1718,7 @@ Object.assign(act, {
   async chload() {
     const s = ($('#ch-s').value || 'BTCUSDT').trim().toUpperCase(), iv = $('#ch-i').value || '1h', box = $('#ch'); if (!okSym(s)) { box.textContent = 'رمز غير صالح'; return; }
     ui.ch = { s, i: iv };
-    try { const kk = await getK(s, iv, 300), k = kk.slice(-120), a = analyze(k), first = k[0].o, ia = indAll(kk); box.innerHTML = `<div class="row"><b>${esc(s)} · ${iv}</b><b class="${cls(a.p - first)}">${f(a.p, 6)}</b></div>${chartSvg(k)}<div class="mut">الأزرق EMA20 والبرتقالي EMA50</div><div style="margin-top:8px">${sigTags(a)}</div>${indHtml(ia)}${row('أقرب دعم', lvl(a.sup))}${row('أقرب مقاومة', lvl(a.res))}${row('ATR', f(a.atr, 6))}`; }
+    try { const kk = await getK(s, iv, 300), k = kk.slice(-120), a = analyze(k), first = k[0].o, ia = indAll(kk); box.innerHTML = `<div class="row"><b>${esc(s)} · ${iv}</b><b class="${cls(a.p - first)}">${f(a.p, 6)}</b></div>${chartSvg(k)}<div class="mut">الأزرق EMA20 والبرتقالي EMA50 · مرّر المؤشر أو المس الشارت لقراءة الشمعة</div><div style="margin-top:8px">${sigTags(a)}</div><div class="row" style="margin-top:8px"><button class="s" data-a="wscan" data-s="${esc(s)}">فحص هذه العملة</button><button class="s" data-a="waddquick" data-s="${esc(s)}">إضافة للمتابعة</button></div>${indHtml(ia)}${row('أقرب دعم', lvl(a.sup))}${row('أقرب مقاومة', lvl(a.res))}${row('ATR', f(a.atr, 6))}`; attachChartCrosshair(box); }
     catch (e) { box.textContent = 'تعذر تحميل الشارت. تحقق من الرمز والاتصال.'; }
   },
   async liqload() {
@@ -1803,7 +1832,7 @@ Object.assign(act, {
     render();
   },
   pin(d) { S.pins = S.pins.includes(d.k) ? S.pins.filter((x) => x !== d.k) : [...S.pins, d.k]; persist(); $('#dir').innerHTML = dirHtml(); },
-  add(d) { openSheet(null); if (d.k === 'paper') { $('#f-paper').checked = true; } },
+  add(d) { openSheet(null); if (d.k === 'paper') { $('#f-paper').checked = true; const w=$('#f-lev-wrap'); if(w) w.hidden=false; } },
   cancel() { form = null; ui.ideaForm = null; $('#sheet').hidden = true; },
   ihist(d) { ui.hist = !!d.k; render(); }, iopen(d) { ui.open = ui.open === d.id ? null : d.id; render(); },
   inew() { openIdea(null); }, iedit(d) { openIdea(S.ideas.find((i) => i.id === d.id)); },
@@ -1838,6 +1867,8 @@ Object.assign(act, {
   },
   wadd() { const s = $('#w-sym').value.trim().toUpperCase(); if (!/^[A-Z0-9]{3,20}$/.test(s)) { $('#w-err').textContent = 'رمز غير صالح'; return; } S.watch.unshift({ id: nid(), symbol: s, level: num($('#w-lv').value) || null, note: $('#w-note').value.trim().slice(0, 200) }); persist(); render(); },
   wdel(d) { S.watch = S.watch.filter((x) => x.id !== d.id); persist(); render(); },
+  wscan(d) { ui.sc.sym = d.s; ui.sc.single = null; ui.page = 'scanner'; setNextScroll(0); render(); setTimeout(()=>{ const e=$('#sc-sym'); if(e){e.value=d.s; act.scansingle();} },80); },
+  waddquick(d) { if(!S.watch.some(w=>w.symbol===d.s)){S.watch.unshift({id:nid(),symbol:d.s,level:null,note:''});persist();notify('تمت إضافة '+d.s+' إلى قائمة المتابعة');} else notify('العملة موجودة بالفعل في قائمة المتابعة'); },
   aladd() {
     const s = $('#al-sym').value.trim().toUpperCase(), lv = num($('#al-lv').value);
     if (!/^[A-Z0-9]{3,20}$/.test(s) || !(lv > 0)) { $('#al-err').textContent = 'أدخل رمزاً وسعراً صحيحين'; return; }
@@ -1864,7 +1895,7 @@ document.addEventListener('input', (e) => {
   if (d.n) { S.set.notif[d.n] = t.checked; persist(); }
   if (d.prof) { S.set.name = t.value; persist(); }
 });
-document.addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.g) render(); });
+document.addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.g) render(); if (e.target.id === 'f-paper') { const w=$('#f-lev-wrap'); if(w) w.hidden=!e.target.checked; } });
 function render() {
   ensure();
   const targetY = ui.pendingScroll != null ? ui.pendingScroll : window.scrollY;
@@ -1875,7 +1906,7 @@ function render() {
   v.className = ui.page ? 'pg' : 't-' + ui.tab;
   v.innerHTML = ui.page ? (pages[ui.page] ? pages[ui.page]() : '') : views[ui.tab]();
   if (ui.page === 'calc') calcOut();
-  if (ui.page === 'charts') act.chload(); if (ui.page === 'liq') act.liqload(); if (ui.page === 'scanner') scanInit(); if (ui.page === 'movers') mvInit(); if (ui.page === 'calendar') calInit();
+  if (ui.page === 'charts') act.chload(); if (ui.page === 'watch') loadWatchMarket(); if (ui.page === 'liq') act.liqload(); if (ui.page === 'scanner') scanInit(); if (ui.page === 'movers') mvInit(); if (ui.page === 'calendar') calInit();
   if (ui.tab === 'home' && !ui.page) { loadMarket(); loadGlobal(); }
   updateLive();
   requestAnimationFrame(() => { window.scrollTo(0, targetY); });
