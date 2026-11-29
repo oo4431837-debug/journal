@@ -108,7 +108,6 @@ a.lk{color:var(--ac);text-decoration:none}a.lk:hover{text-decoration:underline}
 .evlog div{margin-top:3px}
 .tp-row{display:grid;grid-template-columns:1fr 90px;gap:6px;align-items:end;margin-top:6px}
 
-/* شاشة التوافق والنصوص والأزرار الظاهرة */
 html,body,main,#v,#sheet,.card,.cards,.cols,.grid,.gf,.mbar,.seg,.row,.li,.wrap,table{max-width:100%;min-width:0}
 .card,.mb,.stc,.li,.b,h1,h2,p,label,div,span,b,a,button,td,th{overflow-wrap:anywhere;word-break:break-word;hyphens:auto}
 .in h1,.sbar h1,.seg button,.tag,.conn,.back,nav button{overflow-wrap:normal;word-break:normal;hyphens:none}
@@ -207,7 +206,7 @@ const dir = (t) => (t.side === 'long' ? 1 : -1);
 
 function calc1RSuggestion(entry, stop) {
   const bal = (S && S.set && Number(S.set.balance) > 0) ? Number(S.set.balance) : 1000;
-  const riskDollar = +(bal * 0.01).toFixed(2); // 1% من رأس المال = 10$ عند 1000$
+  const riskDollar = +(bal * 0.01).toFixed(2);
   if (!(entry > 0 && stop > 0 && entry !== stop)) {
     return { valid: false, riskDollar, bal, stopDist: 0, stopPct: 0, qty: 0, usd: 0 };
   }
@@ -605,8 +604,18 @@ function sessions() {
   return S3.map(([n, a, b]) => { const on = h >= a && h < b; return `<div class="row"><span>${n}</span><span class="mut">${String(a).padStart(2, '0')}:00 إلى ${String(b).padStart(2, '0')}:00 UTC</span><span class="tag ${on ? 'up' : ''}">${on ? 'مفتوحة' : 'مغلقة'}</span></div>`; }).join('');
 }
 
-const ui = { tab: 'home', sub: 'trades', filter: 'all', del: null, chat: [], busy: false, c: { bal: 1000, risk: 1, entry: '', stop: '', fee: 0.05, lev: 5, mode: 'qty', size: '', tgt: '', dd: 20 } };
+const ui = { tab: 'home', sub: 'trades', filter: 'all', del: null, chat: [], busy: false, scrollMap: {}, pendingScroll: null, c: { bal: 1000, risk: 1, entry: '', stop: '', fee: 0.05, lev: 5, mode: 'qty', size: '', tgt: '', dd: 20 } };
 const TABS = [['home', 'الرئيسية', '⌂'], ['ideas', 'الأفكار', '✦'], ['desk', 'المكتب', '▤'], ['ai', 'المستشار', '◉'], ['me', 'الملف', '☺']];
+
+function currentRouteKey() {
+  return ui.page ? ('page:' + ui.page) : ('tab:' + ui.tab);
+}
+function saveScrollNow() {
+  ui.scrollMap[currentRouteKey()] = window.scrollY;
+}
+function setNextScroll(y) {
+  ui.pendingScroll = Math.max(0, Number(y) || 0);
+}
 function applyTheme() {
   const r = document.documentElement;
   if (!S.set.theme || S.set.theme === 'auto') r.setAttribute('data-theme', 'dark');
@@ -738,7 +747,7 @@ function dirHtml() {
     if (key === 'watch') return ` (${S.watch.length})`;
     return '';
   };
-  const li = (x) => `<div class="li"><div class="ic">${x[1]}</div><div style="flex:1" data-a="open" data-k="${x[0]}"><b>${x[2]}<span class="mut num">${badgeFor(x[0])}</span></b><div class="mut">${x[3]}${x[4].startsWith('soon') ? ' · قريباً' : ''}</div></div><button class="s" data-a="pin" data-k="${x[0]}">${S.pins.includes(x[0]) ? '★' : '☆'}</button></div>`;
+  const li = (x) => `<div class="li"><div class="ic">${x[1]}</div><div style="flex:1;cursor:pointer" data-a="open" data-k="${x[0]}"><b>${x[2]}<span class="mut num">${badgeFor(x[0])}</span></b><div class="mut">${x[3]}${x[4].startsWith('soon') ? ' · قريباً' : ''}</div></div><button class="s" data-a="pin" data-k="${x[0]}">${S.pins.includes(x[0]) ? '★' : '☆'}</button></div>`;
   const secs = DIR.map(([t, sub, items]) => { const it = items.filter((x) => !q || (x[2] + x[3]).includes(q)); return it.length ? `<h2 style="margin-top:14px">${t}</h2><div class="mut">${sub}</div><div class="card">${it.map(li).join('')}</div>` : ''; }).join('');
   return (q ? '' : `<h2>الاختصارات</h2>${pins.length ? `<div class="card">${pins.map(li).join('')}</div>` : '<div class="card mut">لا اختصارات بعد. اضغط ☆ بجانب أي أداة لتثبيتها هنا.</div>'}`) + (secs || '<div class="card mut">لا نتائج.</div>');
 }
@@ -964,6 +973,7 @@ function preview() {
     + c.rrs.map((x, i) => r(`هدف ${i + 1} (${f(sh[i], 0)}% كمية = ${f(c.totalQty * (sh[i] || 0) / 100, 4)})`, '1 : ' + f(x), 'up')).join('') + (c.pnl != null ? r('الصافي', f(c.pnl) + ' $ · ' + f(c.r) + 'R', cls(c.pnl)) : '');
 }
 function openSheet(t) {
+  saveScrollNow();
   const now = Date.now();
   let base = t || { symbol: 'BTCUSDT', tf: '1h', side: 'long', status: 'open', sizeMode: 'usd', tps: [], tpShares: [], remFactor: 1, realizedPartial: 0, tpi: 0, fees: 0, openedAt: now, updatedAt: now, events: [{ type: 'created', label: 'إنشاء الصفقة', price: 0, at: now }] };
   if (base.entry > 0 && base.stop > 0 && base.entry !== base.stop && !((base.sizeMode === 'usd' ? base.usd : base.qty) > 0)) {
@@ -1728,6 +1738,7 @@ calcOut = function () {
   o(7, c.ca > 0 && c.cp > 0 ? row('القيمة', f(c.ca * c.cp) + ' USDT') + row('عكسياً: USDT لكل وحدة', f(1 / c.cp, 8)) : '<span class="mut">أدخل الكمية والسعر.</span>');
 };
 function openIdea(i) {
+  saveScrollNow();
   ui.ideaForm = i ? { id: i.id } : {}; form = null;
   let t = i || { symbol: 'BTCUSDT', tf: '1h', side: 'long', sizeMode: 'usd', tps: [] };
   if (t.entry > 0 && t.stop > 0 && t.entry !== t.stop && !((t.sizeMode === 'usd' ? t.usd : t.qty) > 0)) {
@@ -1766,12 +1777,30 @@ function ideaPrev() {
 }
 const nid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 Object.assign(act, {
-  tab(d) { ui.tab = d.k; ui.page = null; ui.del = null; render(); scrollTo(0, 0); },
-  back() { ui.page = null; render(); },
+  tab(d) { saveScrollNow(); ui.tab = d.k; ui.page = null; ui.del = null; setNextScroll(ui.scrollMap['tab:' + d.k] || 0); render(); },
+  back() {
+    saveScrollNow();
+    ui.page = null;
+    setNextScroll(ui.scrollMap['tab:' + ui.tab] || 0);
+    render();
+  },
   open(d) {
+    saveScrollNow();
     const it = DIR.flatMap((s) => s[2]).find((x) => x[0] === d.k), tg = it ? it[4] : 'page:' + d.k, [kind, id] = tg.split(':');
-    if (kind === 'tab') { ui.tab = id; ui.page = null; } else if (kind === 'soon') { ui.page = 'soon'; ui.soon = id; } else ui.page = id;
-    ui.filter = 'all'; render(); scrollTo(0, 0);
+    if (kind === 'tab') {
+      ui.tab = id;
+      ui.page = null;
+      setNextScroll(ui.scrollMap['tab:' + id] || 0);
+    } else if (kind === 'soon') {
+      ui.page = 'soon';
+      ui.soon = id;
+      setNextScroll(ui.scrollMap['page:soon'] || 0);
+    } else {
+      ui.page = id;
+      setNextScroll(ui.scrollMap['page:' + id] || 0);
+    }
+    ui.filter = 'all';
+    render();
   },
   pin(d) { S.pins = S.pins.includes(d.k) ? S.pins.filter((x) => x !== d.k) : [...S.pins, d.k]; persist(); $('#dir').innerHTML = dirHtml(); },
   add(d) { openSheet(null); if (d.k === 'paper') { $('#f-paper').checked = true; } },
@@ -1794,7 +1823,9 @@ Object.assign(act, {
     if (isNewIdea) {
       sendTelegramAlert(formatIdeaBriefAlert('فكرة جديدة', savedObj, '', now), `idea_save_${savedId}`);
     }
-    persist('save_idea'); closeSheet(() => go(() => { ui.tab = 'ideas'; ui.page = null; }, false));
+    persist('save_idea');
+    const savedScroll = ui.scrollMap[currentRouteKey()] || 0;
+    closeSheet(() => { setNextScroll(savedScroll); render(); });
   },
   itotrade(d) {
     const i = S.ideas.find((x) => x.id === d.id); if (!i) return;
@@ -1836,15 +1867,18 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.g) render(); });
 function render() {
   ensure();
+  const targetY = ui.pendingScroll != null ? ui.pendingScroll : window.scrollY;
+  ui.pendingScroll = null;
   $('#nav').innerHTML = TABS.map(([k, t, i]) => `<button class="${k === ui.tab && !ui.page ? 'on' : ''}" data-a="tab" data-k="${k}"><b>${i}</b>${t}</button>`).join('');
-  const y = window.scrollY, v = $('#v'), ttl = ui.page ? (PT[ui.page] || 'قريباً') : (TABS.find((x) => x[0] === ui.tab) || [0, ''])[1];
+  const v = $('#v'), ttl = ui.page ? (PT[ui.page] || 'قريباً') : (TABS.find((x) => x[0] === ui.tab) || [0, ''])[1];
   $('#top').innerHTML = `<div class="in">${ui.page ? '<button class="s back" data-a="back" aria-label="رجوع">→ رجوع</button>' : ''}<h1>${ttl}</h1><span class="tag" data-ms hidden></span><span class="tag conn" data-conn></span></div>`;
   v.className = ui.page ? 'pg' : 't-' + ui.tab;
   v.innerHTML = ui.page ? (pages[ui.page] ? pages[ui.page]() : '') : views[ui.tab]();
   if (ui.page === 'calc') calcOut();
   if (ui.page === 'charts') act.chload(); if (ui.page === 'liq') act.liqload(); if (ui.page === 'scanner') scanInit(); if (ui.page === 'movers') mvInit(); if (ui.page === 'calendar') calInit();
   if (ui.tab === 'home' && !ui.page) { loadMarket(); loadGlobal(); }
-  updateLive(); window.scrollTo(0, y);
+  updateLive();
+  requestAnimationFrame(() => { window.scrollTo(0, targetY); });
 }
 
 const bfmt = (x) => (x == null || !isFinite(x) ? '-' : x >= 1e12 ? f(x / 1e12, 2) + 'T' : x >= 1e9 ? f(x / 1e9, 2) + 'B' : x >= 1e6 ? f(x / 1e6, 1) + 'M' : f(x, 0));
@@ -2208,186 +2242,189 @@ async function loadNews(force) {
   if (!c.news) { try { const l = JSON.parse(localStorage.getItem('tic_nw') || 'null'); if (l) { c.news = l.n; c.nt = l.t; } } catch (e) {} }
   paintNews(); if (c.nbusy || (!force && c.nt && Date.now() - c.nt < 300000) || (c.nfail && Date.now() - c.nfail < 60000)) return;
   c.nbusy = 1;
-  try { const d = (await tmo('https://min-api.cryptocompare.com/data/v2/news/?lang=EN', 9000)).Data.slice(0, 12).map((x) => ({ t: x.title, u: x.url, s: x.source_info && x.source_info.name || x.source, p: x.published_on * 1000 })); c.news = d; c.nt = Date.now(); c.nfail = 0; try { localStorage.setItem('tic_nw', JSON.stringify({ t: c.nt, n: d })); } catch (e) {} } catch (e) { c.nfail = Date.now(); }
+  try { const d = await tmo('https://min-api.cryptocompare.com/data/v2/news/?lang=EN&sortOrder=latest', 9000); if (Array.isArray(d.Data)) { c.news = d.Data.slice(0, 12); c.nt = Date.now(); c.nfail = 0; try { localStorage.setItem('tic_nw', JSON.stringify({ t: c.nt, n: c.news })); } catch (e) {} } } catch (e) { c.nfail = Date.now(); }
   c.nbusy = 0; paintNews();
 }
-function calBox() {
-  const c = ui.cal, ev = c.ev || [], rank = { High: 3, Medium: 2, Low: 1, Holiday: 0 }, minR = c.imp === 'high' ? 3 : c.imp === 'med' ? 2 : 0, day0 = new Date().setHours(0, 0, 0, 0), now = Date.now();
-  const flt = (k, items) => `<div class="seg">${items.map(([v, t]) => `<button class="${c[k] === v ? 'on' : ''}" data-a="calflt" data-k="${k}" data-v="${v}">${t}</button>`).join('')}</div>`;
-  const rows = ev.filter((e) => (!c.cur || c.cur === 'USD' ? e.country === 'USD' : e.country === c.cur) && (rank[e.impact] || 0) >= minR && Date.parse(e.date) >= day0).slice(0, 35);
-  const body = c.busy && !ev.length ? '<div class="mut">جارٍ جلب البيانات الاقتصادية...</div>' : !rows.length ? `<div class="mut">${ev.length ? 'لا أحداث مطابقة لهذا التصفية من اليوم فصاعداً.' : 'تعذر الجلب المباشر في متصفحك (قد تُحجب المصادر الخارجية). استخدم الروابط المباشرة بالأسفل.'}</div>` : rows.map((e) => {
-    const dt = new Date(e.date), soon = dt.getTime() >= now && dt.getTime() - now < 36e5, ar = calAr(e.title);
-    const imp = e.impact === 'High' ? '<span class="tag dn">عالي</span>' : e.impact === 'Medium' ? '<span class="tag warn">متوسط</span>' : '<span class="tag">منخفض</span>';
-    return `<div class="li"><div style="flex:1"><b>${esc(e.title)}</b>${ar ? ` <span class="mut">(${ar})</span>` : ''}${soon ? ' <span class="tag up">قريباً</span>' : ''}<div class="mut">${dt.toLocaleDateString('ar')} · ${dt.toLocaleTimeString('ar', { hour: '2-digit', minute: '2-digit' })} · ${esc(e.country)}${e.forecast ? ' · التوقع ' + esc(e.forecast) : ''}${e.previous ? ' · السابق ' + esc(e.previous) : ''}</div></div>${imp}</div>`;
-  }).join('');
-  return `<div class="card"><div class="row"><b>التقويم الاقتصادي</b><button class="s" data-a="calref">تحديث</button></div>${flt('cur', [['USD', 'أمريكي USD'], ['EUR', 'أوروبي EUR'], ['GBP', 'بريطاني GBP'], ['JPY', 'ياباني JPY'], ['ALL', 'الكل']])}${flt('imp', [['high', 'عالي فقط'], ['med', 'متوسط وعالي'], ['all', 'الكل']])}${body}${c.t ? `<div class="mut" style="font-size:11.5px;margin-top:6px">المصدر: ForexFactory · آخر تحديث ${hms(c.t)}</div>` : ''}</div>`;
+function calListHtml() {
+  const c = ui.cal;
+  if (!c.ev || !c.ev.length) return `<div class="card mut">${c.busy ? 'جارٍ جلب التقويم الاقتصادي...' : 'تعذر تحميل بيانات التقويم تلقائياً الآن، يمكنك فتح المصادر المباشرة أدناه أو الضغط على تحديث.'}</div>`;
+  const impN = { High: 3, Medium: 2, Low: 1, Holiday: 0 }, minI = c.imp === 'high' ? 3 : c.imp === 'med' ? 2 : 0;
+  const rows = c.ev.filter((x) => (!c.cur || c.cur === 'ALL' || x.country === c.cur) && (impN[x.impact] ?? 1) >= minI);
+  if (!rows.length) return '<div class="card mut">لا أحداث مطابقة للترشيح المختار.</div>';
+  const ic = (k) => (k === 'High' ? '<span class="tag dn">عالي</span>' : k === 'Medium' ? '<span class="tag warn">متوسط</span>' : `<span class="tag">${esc(k || '')}</span>`), fmtD = (s) => { const d = new Date(s); return isNaN(d) ? esc(s) : d.toLocaleString('ar-u-nu-latn', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); };
+  return `<div class="card wrap"><table><tr><th>الوقت</th><th>العملة</th><th>الأهمية</th><th>الحدث</th><th>المتوقع</th><th>السابق</th></tr>${rows.slice(0, 80).map((x) => { const ar = calAr(x.title); return `<tr><td class="mut">${fmtD(x.date)}</td><td><b>${esc(x.country)}</b></td><td>${ic(x.impact)}</td><td><div>${esc(x.title)}</div>${ar ? `<div class="mut">${ar}</div>` : ''}</td><td class="num">${esc(x.forecast || '-')}</td><td class="num mut">${esc(x.previous || '-')}</td></tr>`; }).join('')}</table></div><div class="mut" style="font-size:12px">المصدر: ForexFactory · ${c.t ? hms(c.t) : ''} · الأوقات حسب توقيت جهازك.</div>`;
 }
-function newsBox() {
-  const n = ui.cal.news;
-  return `<div class="card"><div class="row"><b>أخبار السوق</b><span class="mut" style="font-size:11.5px">CryptoCompare</span></div>${!n ? '<div class="mut" style="margin-top:6px">جارٍ تحميل الأخبار...</div>' : n.map((x) => `<div class="li"><div style="flex:1"><a class="lk" href="${esc(x.u)}" target="_blank" rel="noopener">${esc(x.t)}</a><div class="mut">${esc(x.s)} · ${new Date(x.p).toLocaleTimeString('ar', { hour: '2-digit', minute: '2-digit' })}</div></div></div>`).join('')}</div>`;
+function newsHtml() {
+  const n = ui.cal.news; if (!n || !n.length) return '<div class="card mut">جارٍ تحميل أخبار السوق...</div>';
+  return `<div class="card">${n.map((x) => `<div class="li"><div style="flex:1"><a class="lk" href="${esc(x.url)}" target="_blank" rel="noopener"><b>${esc(x.title)}</b></a><div class="mut">${esc(x.source_info?.name || x.source || '')} · ${x.published_on ? hms(x.published_on * 1000) : ''}</div></div></div>`).join('')}</div>`;
 }
-const paintCal = () => { const e = $('#cal-ev'); if (e) e.innerHTML = calBox(); };
-const paintNews = () => { const e = $('#cal-nw'); if (e) e.innerHTML = newsBox(); };
-pages.calendar = () => (!LIVE ? needLive() : `<div id="cal-ev">${calBox()}</div><div id="cal-nw">${newsBox()}</div><div class="card"><b>مصادر وتقويمات مباشرة</b><div class="mut" style="margin-bottom:8px">بيانات الكريبتو تعمل على مدار الساعة؛ أما القرارات الاقتصادية فتؤثر في التذبذب وقت صدورها.</div><div class="lks">${CAL_LINKS.map(([t, u]) => `<a class="s lk" href="${u}" target="_blank" rel="noopener">${t} ↗</a>`).join('')}</div></div>`);
-const calInit = () => { loadCal(); loadNews(); };
+function paintCal() { const e = $('#cal-body'); if (e) e.innerHTML = calListHtml(); }
+function paintNews() { const e = $('#cal-news'); if (e) e.innerHTML = newsHtml(); }
+pages.calendar = () => (!LIVE ? needLive() : `<div class="card"><div class="row"><b>التقويم الاقتصادي</b><button class="s" data-a="calref">تحديث</button></div><div class="gf" style="margin-top:8px"><label>العملة<select id="cal-cur">${[['USD', 'USD'], ['EUR', 'EUR'], ['GBP', 'GBP'], ['JPY', 'JPY'], ['ALL', 'الكل']].map(([k, t]) => `<option value="${k}" ${ui.cal.cur === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><label>الأهمية<select id="cal-imp">${[['high', 'عالي فقط'], ['med', 'متوسط وعالي'], ['all', 'الكل']].map(([k, t]) => `<option value="${k}" ${ui.cal.imp === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div></div><div id="cal-body">${calListHtml()}</div><h2>أخبار السوق</h2><div id="cal-news">${newsHtml()}</div><h2>مصادر ومواعيد رسمية</h2><div class="card lks">${CAL_LINKS.map(([t, u]) => `<a class="lk" href="${u}" target="_blank" rel="noopener">${t} ↗</a>`).join('')}</div>`);
+function calInit() { loadCal(); loadNews(); }
+
+async function fetchHtfContext(sym, htfIv) {
+  try {
+    const kh = await getK(sym, htfIv || '4h', 260);
+    if (!kh || kh.length < 30) return { htf: null, sup: Infinity, res: -Infinity };
+    const ha = indAll(kh);
+    const pv = pivots(kh.slice(-120), 4);
+    const p = ha.p;
+    const res = Math.min(...pv.hs.filter((x) => x > p), Infinity);
+    const sup = Math.max(...pv.ls.filter((x) => x < p), -Infinity);
+    return { htf: ha, sup, res };
+  } catch (e) {
+    return { htf: null, sup: Infinity, res: -Infinity };
+  }
+}
+
 Object.assign(act, {
-  glref() { ui.gl = null; ui.uni = null; ui.glF = 0; loadGlobal(true); },
-  calflt(d) { ui.cal[d.k] = d.v; paintCal(); },
-  calref() { ui.cal.t = 0; loadCal(true); loadNews(true); },
-  mvtab(d) { ui.mv = d.k; $('#mv').innerHTML = mvHtml(); if (d.k === 'rsi') rsiRun(); },
+  glref() { loadGlobal(true); loadUniverse(true); },
   scpre(d) {
     const c = scCfg(), p = SC_PRE[d.k];
-    if (p) {
-      Object.assign(c, p);
-    } else {
-      c.style = 'custom';
-    }
+    if (p) Object.assign(c, p);
+    c.style = d.k;
     scSave();
     render();
   },
-  wchart(d) { ui.ch.s = d.s; ui.page = 'charts'; render(); scrollTo(0, 0); },
   async scansingle() {
-    const rawSym = ($('#sc-sym') ? $('#sc-sym').value : (ui.sc.sym || '')).trim().toUpperCase();
-    const errEl = $('#sc-serr'); if (errEl) errEl.textContent = '';
-    if (!okSym(rawSym)) { if (errEl) errEl.textContent = 'أدخل رمز عملة صحيح مثل BTCUSDT أو SOLUSDT'; return; }
+    if (!LIVE) return;
+    const rawSym = ($('#sc-sym') ? $('#sc-sym').value : ui.sc.sym || '').trim().toUpperCase();
+    const serr = $('#sc-serr'); if (serr) serr.textContent = '';
+    if (!okSym(rawSym)) {
+      if (serr) serr.textContent = 'أدخل رمز عملة صحيح (مثال: BTCUSDT أو SOLUSDT)';
+      return;
+    }
     const iv = ($('#sc-siv') ? $('#sc-siv').value : scCfg().iv) || '1h';
     const htfIv = ($('#sc-shtf') ? $('#sc-shtf').value : scCfg().htf) || '4h';
-    const sideChoice = ($('#sc-sside') ? $('#sc-sside').value : scCfg().side) || 'both';
-    const c = { ...scCfg(), iv, htf: htfIv, side: sideChoice };
-    scCfg().iv = iv; scCfg().htf = htfIv; scCfg().side = sideChoice; scSave();
+    const sideSel = ($('#sc-sside') ? $('#sc-sside').value : scCfg().side) || 'both';
+    const c = { ...scCfg(), iv, htf: htfIv, side: sideSel };
     ui.sc.sym = rawSym;
     const box = $('#sc-single');
-    if (box) box.innerHTML = '<div class="mut" style="margin-top:8px">جارٍ فحص ' + esc(rawSym) + ' على فريم ' + esc(iv) + ' والنظرة العليا ' + esc(htfIv) + '...</div>';
+    if (box) box.innerHTML = `<div class="mut" style="margin-top:8px">جارٍ فحص <b>${esc(rawSym)}</b> على فريم <b>${esc(iv)}</b> مع الإطار الأعلى <b>${esc(htfIv)}</b>...</div>`;
     try {
+      const k = await getK(rawSym, iv, 300);
+      if (!k || k.length < 25) {
+        if (box) box.innerHTML = `<div class="err" style="margin-top:8px">لا توجد شموع كافية لرمز ${esc(rawSym)} على فريم ${esc(iv)}.</div>`;
+        return;
+      }
+      const a = indAll(k);
+      const pv = pivots(k.slice(-120), 4);
+      let sup = Math.max(...pv.ls.filter((x) => x < a.p), -Infinity);
+      let res = Math.min(...pv.hs.filter((x) => x > a.p), Infinity);
+      const htfCtx = await fetchHtfContext(rawSym, htfIv);
+      if (isFinite(htfCtx.sup)) sup = isFinite(sup) ? Math.max(sup, htfCtx.sup) : htfCtx.sup;
+      if (isFinite(htfCtx.res)) res = isFinite(res) ? Math.min(res, htfCtx.res) : htfCtx.res;
+
       const u = await loadUniverse();
-      const mRow = u && u.rows ? u.rows.find((x) => x.s === rawSym) : null;
-      const kk = await getK(rawSym, iv, 300);
-      if (!kk || kk.length < 25) throw new Error('شموع غير كافية');
-      const a = indAll(kk);
-      const px = (mRow && mRow.p > 0) ? mRow.p : (ui.prices[rawSym] > 0 ? ui.prices[rawSym] : a.p);
-      a.p = px;
-      a.distE50Pct = a.e50 ? ((px - a.e50) / a.e50) * 100 : null;
-      a.distE200Pct = a.e200 ? ((px - a.e200) / a.e200) * 100 : null;
-      a.distS50Pct = a.s50 ? ((px - a.s50) / a.s50) * 100 : null;
-      a.distS200Pct = a.s200 ? ((px - a.s200) / a.s200) * 100 : null;
-      const pv = pivots(kk.slice(-120));
-      let htfInfo = null;
-      try {
-        const hk = await getK(rawSym, htfIv, 120);
-        if (hk && hk.length >= 25) {
-          const ha = indAll(hk);
-          const hE20 = ema(hk.map((x) => x.c), 20);
-          const hE50 = ema(hk.map((x) => x.c), 50);
-          const li = hk.length - 1;
-          htfInfo = {
-            atr: ha.atr,
-            trend: (hE20[li] != null && hE50[li] != null) ? (hE20[li] >= hE50[li] ? 'up' : 'down') : (px >= (ha.e50 || px) ? 'up' : 'down')
-          };
-        }
-      } catch (e) {}
+      const mRow = u && u.rows ? u.rows.find((r) => r.s === rawSym) : null;
       const item = {
         s: rawSym,
-        p: px,
+        p: ui.prices[rawSym] || a.p,
         c: mRow ? mRow.c : NaN,
         v: mRow ? mRow.v : null,
         a,
-        htf: htfInfo,
+        htf: htfCtx.htf,
         htfIv,
-        sup: Math.max(...pv.ls.filter((x) => x < px), -Infinity),
-        res: Math.min(...pv.hs.filter((x) => x > px), Infinity),
+        sup,
+        res,
         t: Date.now(),
         cCfg: c
       };
       item.ev = evalCond(item, c);
+      item.c = c;
+      ui.sc.single = item;
       ui.sc.map = ui.sc.map || {};
       ui.sc.map[rawSym] = item;
-      ui.sc.single = { ...item, c };
-      if (box) box.innerHTML = singleCardHtml(ui.sc.single, c);
+      if (box) box.innerHTML = singleCardHtml(item, c);
     } catch (e) {
-      if (box) box.innerHTML = `<div class="err" style="margin-top:8px">تعذر فحص ${esc(rawSym)} على الفريم ${esc(iv)}. تحقق من صحة الرمز أو جرّب فريم آخر.</div>`;
+      if (box) box.innerHTML = `<div class="err" style="margin-top:8px">تعذر جلب بيانات ${esc(rawSym)}. تحقق من الرمز أو الاتصال.</div>`;
     }
   },
   async scan() {
-    if (ui.sc.busy) return; ui.sc.busy = 1;
-    const c = scCfg(), prog = $('#sc-prog'), qRaw = ($('#sc-qsym') ? $('#sc-qsym').value : (ui.sc.qSym || '')).trim().toUpperCase();
-    ui.sc.qSym = qRaw;
-    if (prog) prog.textContent = 'جارٍ تحميل قائمة السوق...';
-    const u = await loadUniverse(); if (!u) { ui.sc.busy = 0; if (prog) prog.textContent = 'تعذر تحميل قائمة العملات. قد يكون الاتصال محجوباً.'; return; }
-    let list = [];
-    if (qRaw) {
-      const cleanQ = okSym(qRaw) ? qRaw : (okSym(qRaw + 'USDT') ? qRaw + 'USDT' : qRaw);
-      const found = u.rows.find((x) => x.s === cleanQ);
-      list = [found || { s: cleanQ, p: ui.prices[cleanQ] || 0, c: 0, v: 0 }];
+    if (!LIVE || ui.sc.busy) return;
+    const c = { ...scCfg() }, prog = $('#sc-prog'), box = $('#sc');
+    const qSymRaw = ($('#sc-qsym') ? $('#sc-qsym').value : ui.sc.qSym || '').trim().toUpperCase();
+    ui.sc.qSym = qSymRaw;
+    if (qSymRaw && !okSym(qSymRaw)) {
+      if (prog) prog.textContent = 'رمز البحث غير صالح، اكتب رمزاً مثل BTCUSDT أو اتركه فارغاً لفحص الكل.';
+      return;
+    }
+    ui.sc.busy = 1;
+    if (prog) prog.textContent = qSymRaw ? `جارٍ فحص ${qSymRaw} على ${c.iv} + ${c.htf || '4h'}...` : 'جارٍ تحميل قائمة العملات...';
+    if (box) box.innerHTML = '';
+    const u = await loadUniverse();
+    if (!u) { ui.sc.busy = 0; if (prog) prog.textContent = 'تعذر تحميل قائمة العملات. قد تكون واجهة Binance محجوبة.'; return; }
+    let list;
+    if (qSymRaw) {
+      const found = u.rows.find((x) => x.s === qSymRaw);
+      list = [found || { s: qSymRaw, p: ui.prices[qSymRaw] || 0, c: NaN, v: null }];
     } else {
-      list = u.rows.filter((x) => x.v >= (c.mv || 5) * 1e6).sort((a, b) => b.v - a.v).slice(0, c.n || 60);
+      list = u.rows.filter((x) => x.v >= (c.mv || 0) * 1e6).sort((a, b) => b.v - a.v).slice(0, c.n || 100);
     }
-    const items = await scanSyms(list, c.iv, (d, t) => { if (prog) prog.textContent = `جارٍ الفحص ${d} من ${t}...`; });
+    const rawItems = await scanSyms(list, c.iv, (d, t) => { if (prog) prog.textContent = `جارٍ تحليل ${d} من ${t} على إطار ${c.iv}...`; });
     const htfIv = c.htf || '4h';
-    for (const it of items) {
-      const kk = await getK(it.s, c.iv, 120);
-      const pv = pivots(kk);
-      it.sup = Math.max(...pv.ls.filter((x) => x < it.a.p), -Infinity);
-      it.res = Math.min(...pv.hs.filter((x) => x > it.a.p), Infinity);
-      it.htfIv = htfIv;
-      try {
-        const hk = await getK(it.s, htfIv, 80);
-        if (hk && hk.length >= 20) {
-          const ha = indAll(hk);
-          const hE20 = ema(hk.map((x) => x.c), 20);
-          const hE50 = ema(hk.map((x) => x.c), 50);
-          const li = hk.length - 1;
-          it.htf = { atr: ha.atr, trend: (hE20[li] != null && hE50[li] != null) ? (hE20[li] >= hE50[li] ? 'up' : 'down') : 'up' };
-        }
-      } catch (e) {}
-      it.ev = evalCond(it, c);
+    const items = [];
+    for (const it of rawItems) {
+      const htfCtx = await fetchHtfContext(it.s, htfIv);
+      items.push({
+        ...it,
+        htf: htfCtx.htf,
+        htfIv,
+        sup: htfCtx.sup,
+        res: htfCtx.res,
+        ev: evalCond({ ...it, htf: htfCtx.htf, sup: htfCtx.sup, res: htfCtx.res }, c)
+      });
     }
-    ui.sc.res = { c: { ...c }, t: Date.now(), src: u.src, got: items.length, total: list.length, items, qSym: qRaw };
-    ui.sc.busy = 0; if (prog) prog.textContent = ''; const box = $('#sc'); if (box) box.innerHTML = scHtml();
+    ui.sc.res = { t: Date.now(), src: u.src, c, qSym: qSymRaw, total: list.length, got: items.length, items };
+    ui.sc.busy = 0;
+    if (prog) prog.textContent = '';
+    if (box) box.innerHTML = scHtml();
   },
   scidea2(d) {
+    saveScrollNow();
     const x = ui.sc.map && ui.sc.map[d.s]; if (!x) return;
-    const v = scLevels(x, (ui.sc.res && ui.sc.res.c) || scCfg(), x.ev && x.ev.side);
+    const c = (x.cCfg || scCfg()), v = scLevels(x, c, x.ev && x.ev.side);
     const now = Date.now();
-    const s1 = v.s1;
-    const newId = nid();
-    const newIdea = {
-      id: newId,
+    const newIdeaId = nid();
+    const newIdeaObj = {
+      id: newIdeaId,
       kind: 'idea',
-      symbol: x.s,
-      tf: (ui.sc.res && ui.sc.res.c && ui.sc.res.c.iv) || '1h',
-      side: v.side,
       status: 'pending',
       tpi: 0,
       trailingStop: pr6(v.st),
+      symbol: x.s,
+      tf: c.iv,
+      side: v.side,
       entry: pr6(v.en),
       stop: pr6(v.st),
       tps: [pr6(v.t1), pr6(v.t2)],
       sizeMode: 'usd',
-      usd: +s1.usd.toFixed(2),
-      qty: +s1.qty.toFixed(6),
-      strategy: 'ماسح الفرص (' + (STYLE_LABEL[scCfg().style] || scCfg().style) + ')',
-      reason: (x.ev && x.ev.ok ? x.ev.ok.join(' · ') : '') + ' | 1R = ' + f(s1.riskDollar, 2) + '$',
-      note: `مقترح تلقائي 1R (${f(s1.riskDollar, 2)}$): مبلغ ${f(s1.usd, 2)}$ (${f(s1.qty, 4)} وحدة) · ${x.ev && x.ev.ok ? x.ev.ok.join(' · ') : ''}`,
-      events: [{ type: 'from_scanner', label: `إضافة من الماسح بمقترح 1R (${f(s1.usd, 2)}$)`, price: pr6(v.en), at: now }],
+      usd: +v.s1.usd.toFixed(2),
+      qty: +v.s1.qty.toFixed(6),
+      strategy: 'ماسح الفرص (' + (STYLE_LABEL[c.style] || c.style) + ' · ' + c.iv + '/' + (c.htf || '4h') + ')',
+      reason: (x.ev && x.ev.ok && x.ev.ok.length) ? x.ev.ok.join(' · ') : 'فحص فني',
+      note: 'مقترح 1R = ' + f(v.s1.riskDollar, 2) + '$',
+      events: [{ type: 'created', label: 'إضافة من الفاحص/الماسح (1R)', price: pr6(v.en), at: now }],
       at: now
     };
-    S.ideas.unshift(newIdea);
-    sendTelegramAlert(formatIdeaBriefAlert('إضافة فكرة جديدة من الماسح (مقترح 1R)', newIdea, `المبلغ المقترح: <code>${f(s1.usd, 2)}$</code> (${f(s1.qty, 4)} وحدة) = <code>${f(s1.riskDollar, 2)}$</code> مخاطرة 1R`, now), `sc_idea_${newId}`);
+    S.ideas.unshift(newIdeaObj);
+    sendTelegramAlert(formatIdeaBriefAlert('إضافة فكرة جديدة من الفاحص/الماسح', newIdeaObj, `مقترح 1R: <code>${f(v.s1.usd, 2)}$</code>`, now), `sc_idea_${newIdeaId}`);
     persist('add_idea_scanner');
-    go(() => { ui.tab = 'ideas'; ui.page = null; }, false);
-    notify(`تمت إضافة ${x.s} للأفكار بمقترح 1R = ${f(s1.usd, 2)}$`);
+    notify(`تمت إضافة ${x.s} (${SIDE[v.side]} · 1R = ${f(v.s1.usd, 2)}$) إلى الأفكار ✓ (أنت في مكانك دون انتقال)`);
   },
   sctrade(d) {
     const x = ui.sc.map && ui.sc.map[d.s]; if (!x) return;
-    const v = scLevels(x, (ui.sc.res && ui.sc.res.c) || scCfg(), x.ev && x.ev.side);
-    const s1 = v.s1;
+    const c = (x.cCfg || scCfg()), v = scLevels(x, c, x.ev && x.ev.side);
     const now = Date.now();
     openSheet({
       symbol: x.s,
-      tf: (ui.sc.res && ui.sc.res.c && ui.sc.res.c.iv) || '1h',
+      tf: c.iv,
       side: v.side,
       status: 'open',
       sizeMode: 'usd',
+      usd: +v.s1.usd.toFixed(2),
+      qty: +v.s1.qty.toFixed(6),
       entry: pr6(v.en),
       stop: pr6(v.st),
       tps: [pr6(v.t1), pr6(v.t2)],
@@ -2395,55 +2432,71 @@ Object.assign(act, {
       remFactor: 1,
       realizedPartial: 0,
       tpi: 0,
-      usd: +s1.usd.toFixed(2),
-      qty: +s1.qty.toFixed(6),
-      strategy: 'ماسح الفرص (' + (STYLE_LABEL[scCfg().style] || scCfg().style) + ')',
-      reason: (x.ev && x.ev.ok ? x.ev.ok.join(' · ') : '') + ' | 1R = ' + f(s1.riskDollar, 2) + '$',
-      notes: `مقترح 1R = ${f(s1.riskDollar, 2)}$ (${f(s1.usd, 2)}$)`,
       fees: 0,
+      strategy: 'ماسح الفرص (' + (STYLE_LABEL[c.style] || c.style) + ')',
+      reason: (x.ev && x.ev.ok && x.ev.ok.length) ? x.ev.ok.join(' · ') : 'فحص فني',
+      notes: 'مقترح 1R = ' + f(v.s1.riskDollar, 2) + '$',
       openedAt: now,
       updatedAt: now,
-      events: [{ type: 'from_scanner_trade', label: `إعداد صفقة من الماسح بمقترح 1R (${f(s1.usd, 2)}$)`, price: pr6(v.en), at: now }]
+      events: [{ type: 'from_scanner', label: 'فتح من الفاحص/الماسح بمقترح 1R', price: pr6(v.en), at: now }]
     });
   },
-});
-document.addEventListener('change', (e) => {
-  const t = e.target, k = t.dataset && t.dataset.sc;
-  if (k) {
-    const c = scCfg();
-    c[k] = t.type === 'checkbox' ? t.checked : (t.type === 'number' ? (t.value === '' ? '' : num(t.value)) : t.value);
-    if (['iv', 'htf', 'side', 'ma', 'n', 'rmin', 'rmax', 'macdMode', 'vmin', 'chg', 'maxStretchPct', 'mv', 'c50', 'c200', 'cx', 'use50', 'useRsi', 'useMacd', 'useVol', 'useChg', 'useStretch'].includes(k)) {
-      c.style = 'custom';
-    }
-    scSave();
-    if (['side', 'ma', 'c50', 'c200', 'cx', 'use50', 'useRsi', 'useMacd', 'useVol', 'useChg', 'useStretch'].includes(k)) render();
-  }
-  if (t.id === 'mv-i') { ui.mvI = t.value; $('#mv').innerHTML = mvHtml(); if (ui.mv === 'rsi') rsiRun(); }
+  wchart(d) { saveScrollNow(); ui.ch.s = d.s; ui.page = 'charts'; setNextScroll(0); render(); },
+  mvtab(d) { ui.mv = d.k; const e = $('#mv'); if (e) e.innerHTML = mvHtml(); if (d.k === 'rsi') rsiRun(); },
+  calref() { loadCal(true); loadNews(true); },
 });
 document.addEventListener('input', (e) => {
-  const t = e.target;
-  if (t.id === 'sc-sym') ui.sc.sym = t.value.trim().toUpperCase();
-  if (t.id === 'sc-qsym') ui.sc.qSym = t.value.trim().toUpperCase();
+  const k = e.target.dataset && e.target.dataset.sc; if (!k) return;
+  const c = scCfg();
+  if (e.target.type === 'checkbox') c[k] = e.target.checked;
+  else if (e.target.tagName === 'SELECT') c[k] = ['n'].includes(k) ? +e.target.value : e.target.value;
+  else c[k] = e.target.value === '' ? '' : num(e.target.value);
+  scSave();
 });
-
-const sheetTop = (t) => `<div class="sbar"><button class="s back" data-a="cancel" aria-label="رجوع">→ رجوع</button><h1>${t}</h1></div>`;
-function showSheet(s) { s.hidden = false; s.scrollTop = 0; history.pushState({ sheet: 1 }, ''); }
-function closeSheet(after) { form = null; ui.ideaForm = null; const s = $('#sheet'); if (s && !s.hidden) { s.hidden = true; if (history.state && history.state.sheet) { ui.afterPop = after || null; history.back(); return; } } if (after) after(); }
-function go(fn, push = true) { fn(); render(); scrollTo(0, 0); if (push) history.pushState({ nav: 1 }, ''); }
-const _tab = act.tab, _open = act.open, _back = act.back, _cancel = act.cancel;
-act.tab = (d) => go(() => _tab(d));
-act.open = (d) => go(() => _open(d));
-act.back = () => { if (history.state && history.state.nav) history.back(); else go(() => _back(), false); };
-act.cancel = () => closeSheet(() => render());
-window.addEventListener('popstate', () => {
-  const s = $('#sheet'); if (s && !s.hidden) { form = null; ui.ideaForm = null; s.hidden = true; render(); if (ui.afterPop) { const fn = ui.afterPop; ui.afterPop = null; fn(); } return; }
-  if (ui.page) { ui.page = null; render(); }
+document.addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.dataset && t.dataset.sc) {
+    const k = t.dataset.sc, c = scCfg();
+    if (t.type === 'checkbox') c[k] = t.checked;
+    else if (t.tagName === 'SELECT') c[k] = ['n'].includes(k) ? +t.value : t.value;
+    else c[k] = t.value === '' ? '' : num(t.value);
+    scSave();
+    render();
+  }
+  if (t.id === 'mv-i') { ui.mvI = t.value; rsiRun(); }
+  if (t.id === 'cal-cur') { ui.cal.cur = t.value; paintCal(); }
+  if (t.id === 'cal-imp') { ui.cal.imp = t.value; paintCal(); }
 });
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.__inst = e; });
-if (LIVE && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if (LIVE && 'serviceWorker' in navigator) { window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); }); }
+
+function showSheet(s) { s.hidden = false; s.scrollTop = 0; history.pushState({ sheet: 1 }, ''); }
+function closeSheet(fn) {
+  const s = $('#sheet');
+  if (!s || s.hidden) { if (fn) fn(); return; }
+  s.hidden = true;
+  form = null;
+  ui.ideaForm = null;
+  if (fn) fn();
+}
+window.addEventListener('popstate', () => {
+  const s = $('#sheet');
+  if (s && !s.hidden) {
+    s.hidden = true;
+    form = null;
+    ui.ideaForm = null;
+    setNextScroll(ui.scrollMap[currentRouteKey()] || 0);
+    render();
+  } else if (ui.page) {
+    ui.page = null;
+    setNextScroll(ui.scrollMap['tab:' + ui.tab] || 0);
+    render();
+  }
+});
+const sheetTop = (t) => `<div class="sbar"><button class="s back" data-a="cancel" aria-label="رجوع">→ رجوع</button><h1>${t}</h1></div>`;
 
 applyTheme(); render();
-if (LIVE) { tick(true); setInterval(tick, 5000); addEventListener('focus', () => tick(true)); document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(true); }); }
+if (LIVE) { tick(true); setInterval(tick, 5000); }
 </script>
 </body>
 </html>
