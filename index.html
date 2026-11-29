@@ -106,6 +106,38 @@ a.lk{color:var(--ac);text-decoration:none}a.lk:hover{text-decoration:underline}
 .evlog{margin-top:8px;padding-top:8px;border-top:1px dashed var(--bd);font-size:12px}
 .evlog div{margin-top:3px}
 .tp-row{display:grid;grid-template-columns:1fr 90px;gap:6px;align-items:end;margin-top:6px}
+
+/* شاشة التوافق والنصوص والأزرار الظاهرة */
+html,body,main,#v,#sheet,.card,.cards,.cols,.grid,.gf,.mbar,.seg,.row,.li,.wrap,table{max-width:100%;min-width:0}
+.card,.mb,.stc,.li,.b,h1,h2,p,label,div,span,b,a,button,td,th{overflow-wrap:anywhere;word-break:break-word;hyphens:auto}
+.in h1,.sbar h1,.seg button,.tag,.conn,.back,nav button{overflow-wrap:normal;word-break:normal;hyphens:none}
+.seg button,.back,.s,.p,nav button{max-width:100%;white-space:normal;text-align:center;line-height:1.3}
+.in,.sbar,.row{flex-wrap:wrap}
+.in>h1,.sbar>h1{flex:1 1 160px;min-width:120px}
+.card>.row>span:last-child,.card>.row>b:last-child,.li>span:last-child,.li>b:last-child{flex-shrink:0}
+.in .conn{font-size:11px;padding:2px 7px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:520px){
+ .grid,.g3,.gf{grid-template-columns:1fr}
+ .tp-row{grid-template-columns:1fr 84px}
+ .in{padding:7px 10px;gap:6px}
+ .in h1,.sbar h1{font-size:15.5px}
+ .in .conn{max-width:138px;font-size:10.5px}
+ main{padding:10px 10px}
+ .card{padding:10px;border-radius:10px}
+ .big{font-size:17.5px}
+ .seg{gap:5px}
+ .seg button{flex:1 1 calc(50% - 5px);padding:7px 6px;font-size:12.5px}
+}
+@media(max-width:380px){
+ .in .conn{display:none}
+ .seg button{flex:1 1 100%}
+ .tp-row{grid-template-columns:1fr}
+}
+@media(min-width:900px){
+ .in,.sbar,.row{flex-wrap:nowrap}
+ .in .conn{max-width:none;font-size:11.5px;white-space:nowrap}
+ .seg button{white-space:nowrap}
+}
 </style>
 </head>
 <body>
@@ -2152,161 +2184,91 @@ Object.assign(act, {
       ui.sc.map[rawSym] = item;
       if (box) box.innerHTML = singleCardHtml(item, c);
     } catch (e) {
-      if (err) err.textContent = 'تعذر جلب بيانات العملة. تحقق من الرمز والاتصال.';
-      if (box) box.innerHTML = '<div class="mut" style="margin-top:8px">لم يتم العثور على بيانات كافية لهذا الرمز.</div>';
+      if (box) box.innerHTML = `<div class="err" style="margin-top:8px">تعذر جلب بيانات ${esc(rawSym)}. تأكد من كتابة الرمز الصحيح (مثل BTCUSDT) ومن الاتصال بالإنترنت.</div>`;
+    } finally {
+      ui.sc.sbusy = false;
     }
-    ui.sc.sbusy = false;
   },
+  scpre(d) { Object.assign(scCfg(), SC_PRE[d.k]); scSave(); render(); },
   async scan() {
-    if (!LIVE || ui.sc.busy) return;
-    ui.sc.busy = true;
-    const c = { ...scCfg() };
-    const qInput = ($('#sc-qsym') ? $('#sc-qsym').value : (ui.sc.qSym || '')).trim().toUpperCase();
-    ui.sc.qSym = qInput;
-    const prog = (t) => { const e = $('#sc-prog'); if (e) e.textContent = t; };
-    prog('جارٍ تحميل قائمة العملات...');
-    const u = await loadUniverse();
-    if (!u) { prog('تعذر تحميل بيانات السوق.'); ui.sc.busy = false; return; }
-    let list;
-    if (qInput) {
-      if (!okSym(qInput)) { prog('رمز البحث غير صالح، مثال: BTCUSDT'); ui.sc.busy = false; return; }
-      const found = u.rows.find((x) => x.s === qInput);
-      list = [found || { s: qInput, p: ui.prices[qInput] || 0, c: 0, v: 0 }];
-    } else {
-      const mv = (c.mv > 0 ? c.mv : 0) * 1e6;
-      list = u.rows.filter((x) => x.v >= mv).sort((a, b) => b.v - a.v).slice(0, c.n || 60);
-    }
-    prog(`جارٍ فحص ${list.length} عملة على ${c.iv} وتنسيقها مع ${c.htf || '4h'}...`);
-    const raw = await scanSyms(list, c.iv, (d, t) => prog(`جارٍ الفحص ${d} من ${t} (${c.iv})...`));
-    const htfIv = c.htf || '4h';
-    const items = await Promise.all(raw.map(async (x) => {
-      let sup = -Infinity, res = Infinity, htfInfo = null;
-      try {
-        const hk = await getK(x.s, htfIv, 120);
-        if (hk && hk.length >= 20) {
-          const pv = pivots(hk.slice(-100));
-          res = Math.min(...pv.hs.filter((z) => z > x.a.p), Infinity);
-          sup = Math.max(...pv.ls.filter((z) => z < x.a.p), -Infinity);
-          if (hk.length >= 55) htfInfo = analyze(hk);
-        }
-      } catch (e) {}
-      const it = { ...x, sup, res, htf: htfInfo, htfIv };
-      it.ev = evalCond(it, c);
-      return it;
-    }));
-    ui.sc.res = { c, src: u.src, total: list.length, got: items.length, qSym: qInput || '', t: Date.now(), items };
-    ui.sc.busy = false;
-    prog('');
-    const scBox = $('#sc'); if (scBox) scBox.innerHTML = scHtml();
+    if (!LIVE || ui.sc.busy) return; ui.sc.busy = true;
+    const c = { ...scCfg() }, pr = $('#sc-prog'), out = $('#sc'); if (pr) pr.textContent = 'جارٍ تحميل قائمة العملات...';
+    const qSym = ($('#sc-qsym') ? $('#sc-qsym').value : ui.sc.qSym || '').trim().toUpperCase();
+    ui.sc.qSym = qSym;
+    try {
+      const u = await loadUniverse(); if (!u) { if (pr) pr.textContent = 'تعذر الاتصال بالسوق.'; return; }
+      let top = [];
+      if (qSym) {
+        const matched = u.rows.filter((x) => x.s === qSym || x.s.includes(qSym));
+        top = matched.length ? matched.slice(0, 20) : [{ s: qSym, p: ui.prices[qSym] || 0, c: 0, v: 0 }];
+      } else {
+        top = u.rows.filter((x) => x.v >= (c.mv || 0) * 1e6).sort((a, b) => b.v - a.v).slice(0, c.n || 100);
+      }
+      if (!top.length) { if (pr) pr.textContent = 'لا توجد عملة تطابق فلتر السيولة أو الرمز المدخل.'; return; }
+      const raw = await scanSyms(top, c.iv, (d, t) => { if (pr) pr.textContent = `جارٍ فحص ${d} من ${t} عملة على ${c.iv}...`; });
+      const items = raw.map((x) => ({ ...x, htfIv: c.htf || '4h' }));
+      items.forEach((x) => { x.ev = evalCond(x, c); });
+      const candidates = items.filter((x) => x.ev.pass || (x.ev.bad.length === 1 && x.ev.ok.length)).slice(0, 25);
+      await Promise.all(candidates.map(async (x) => {
+        try {
+          if ((c.htf || '4h') !== c.iv) {
+            const hk = await getK(x.s, c.htf || '4h', 140);
+            if (hk && hk.length >= 55) {
+              x.htf = analyze(hk.slice(-110));
+              const pv = pivots(hk.slice(-90));
+              x.res = Math.min(...pv.hs.filter((v) => v > x.a.p), Infinity);
+              x.sup = Math.max(...pv.ls.filter((v) => v < x.a.p), -Infinity);
+            }
+          }
+        } catch (e) {}
+      }));
+      ui.sc.res = { c, t: Date.now(), src: u.src, total: top.length, got: items.length, qSym, items };
+      if (pr) pr.textContent = ''; if (out) out.innerHTML = scHtml();
+    } finally { ui.sc.busy = false; }
   },
-  scpre(d) {
-    const p = SC_PRE[d.k]; if (!p) return;
-    Object.assign(scCfg(), p); scSave();
-    render();
-    act.scan();
-  },
-  wchart(d) { ui.ch = { s: d.s, i: ui.ch.i || '1h' }; ui.page = 'charts'; render(); scrollTo(0, 0); },
   scidea2(d) {
-    const x = ui.sc.map && ui.sc.map[d.s]; if (!x) return;
-    const c = scCfg(), v = scLevels(x, c, x.ev && x.ev.side);
-    const now = Date.now();
-    const newId = nid();
-    const createdIdea = {
-      id: newId, kind: 'idea', symbol: x.s, tf: c.iv, side: v.side, status: 'pending', tpi: 0, trailingStop: v.st,
-      entry: pr6(v.en), stop: pr6(v.st), tps: [pr6(v.t1), pr6(v.t2)],
-      strategy: `فحص ${STYLE_LABEL[c.style] || c.style} (${c.iv}/${c.htf || '4h'})`,
-      reason: x.ev.ok.join(' · '),
-      note: 'استرشادي من ماسح الفرص وفحص العملة',
-      events: [{ type: 'created', label: 'إضافة فكرة من الفاحص', price: pr6(v.en), at: now }],
-      at: now
-    };
-    S.ideas.unshift(createdIdea);
-    sendTelegramAlert(formatIdeaBriefAlert('فكرة جديدة من الفاحص', createdIdea, '', now), `idea_sc_${newId}`);
-    persist('add_idea_scanner');
-    notify('أُضيفت ' + x.s + ' إلى الأفكار');
+    const x = (ui.sc.map || {})[d.s]; if (!x) return;
+    const c = x.c || scCfg(), v = scLevels(x, c, x.ev && x.ev.side);
+    openIdea({ symbol: x.s, tf: c.iv, side: v.side, sizeMode: 'qty', entry: pr6(v.en), stop: pr6(v.st), tps: [pr6(v.t1), pr6(v.t2)], reason: x.ev.ok.join(' · ') });
   },
   sctrade(d) {
-    const x = ui.sc.map && ui.sc.map[d.s]; if (!x) return;
-    const c = scCfg(), v = scLevels(x, c, x.ev && x.ev.side);
-    const now = Date.now();
-    openSheet({
-      symbol: x.s, tf: c.iv, side: v.side, status: 'open', sizeMode: 'usd',
-      entry: pr6(v.en), stop: pr6(v.st), tps: [pr6(v.t1), pr6(v.t2)], tpShares: [50, 50],
-      remFactor: 1, realizedPartial: 0, tpi: 0, usd: S.set.balance * 0.1,
-      strategy: `فحص ${STYLE_LABEL[c.style] || c.style} (${c.iv}/${c.htf || '4h'})`,
-      reason: x.ev.ok.join(' · '), fees: 0, openedAt: now, updatedAt: now,
-      events: [{ type: 'from_scanner', label: 'فتح صفقة من الفاحص', price: pr6(v.en), at: now }]
-    });
+    const x = (ui.sc.map || {})[d.s]; if (!x) return;
+    const c = x.c || scCfg(), v = scLevels(x, c, x.ev && x.ev.side), now = Date.now();
+    openSheet({ symbol: x.s, tf: c.iv, side: v.side, status: 'pending', sizeMode: 'qty', entry: pr6(v.en), stop: pr6(v.st), tps: [pr6(v.t1), pr6(v.t2)], tpShares: [50, 50], remFactor: 1, realizedPartial: 0, tpi: 0, reason: x.ev.ok.join(' · '), fees: 0, openedAt: now, updatedAt: now, events: [{ type: 'from_scanner', label: 'إنشاء من ماسح الفرص', price: pr6(v.en), at: now }] });
   },
-  mvtab(d) { ui.mv = d.k; render(); if (d.k === 'rsi') rsiRun(); },
-  glref() { ui.glF = 0; ui.mk = null; loadGlobal(1); loadMarket(); },
+  mvtab(d) { ui.mv = d.k; render(); },
+  glref() { loadGlobal(true); },
   calf(d) { ui.cal[d.f] = d.k; paintCal(); },
-  calref() { ui.cal.fail = 0; ui.cal.nfail = 0; loadCal(1); loadNews(1); },
+  calref() { loadCal(true); loadNews(true); },
+  wchart(d) { ui.ch.s = d.s; ui.page = 'charts'; render(); scrollTo(0, 0); },
 });
-document.addEventListener('input', (e) => {
-  const k = e.target.dataset && e.target.dataset.sc; if (!k) return;
-  const c = scCfg();
-  if (e.target.type === 'checkbox') c[k] = e.target.checked;
-  else if (e.target.type === 'number') c[k] = e.target.value === '' ? '' : num(e.target.value);
-  else c[k] = e.target.value;
-  scSave();
-});
-document.addEventListener('change', (e) => {
-  if (e.target.id === 'mv-i') { ui.mvI = e.target.value; render(); rsiRun(); }
-  if (e.target.dataset && e.target.dataset.sc) scSave();
-});
+const scUpd = (e) => { const k = e.target.dataset && e.target.dataset.sc; if (!k) return; const c = scCfg(); c[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.tagName === 'SELECT' ? (/^\d+$/.test(e.target.value) ? +e.target.value : e.target.value) : (e.target.value === '' ? '' : num(e.target.value)); scSave(); if (k === 'side') render(); };
+document.addEventListener('input', scUpd);
+document.addEventListener('change', (e) => { scUpd(e); if (e.target.id === 'mv-i') { ui.mvI = e.target.value; rsiRun(); } });
 
-function sheetTop(title) {
-  return `<div class="sbar"><button class="s back" data-a="cancel" aria-label="رجوع">→ رجوع</button><h1>${title}</h1></div>`;
-}
-function showSheet(el) { el.hidden = false; el.scrollTop = 0; }
-function closeSheet(after) { form = null; ui.ideaForm = null; $('#sheet').hidden = true; if (after) after(); }
-function go(fn, scroll) { fn(); render(); if (scroll) scrollTo(0, 0); }
-const _r = render;
-render = function () {
-  const sh = $('#sheet');
-  if (sh && !sh.hidden && (form || ui.ideaForm)) {
-    const k = form ? (form.id ? 'e:' + form.id : 'n') : ('i:' + (ui.ideaForm.id || 'n'));
-    if (ui.shKey !== k) { ui.shKey = k; sh.innerHTML = form ? sheetHtml(form) : openIdeaHtml(); if (form) preview(); else ideaPrev(); }
-    return;
-  }
-  ui.shKey = null; _r();
+const _st = stats;
+stats = function (paper = false) {
+  const s = _st(paper), dep = paper ? 0 : (S.cap || []).reduce((a, x) => a + (x.type === 'dep' ? x.amt : -x.amt), 0);
+  return { ...s, dep, bal: (paper ? S.set.balance : dep) + s.P.net };
 };
-function openIdeaHtml() {
-  const i = ui.ideaForm && ui.ideaForm.id ? S.ideas.find((x) => x.id === ui.ideaForm.id) : null;
-  const t = i || { symbol: 'BTCUSDT', tf: '1h', side: 'long', sizeMode: 'qty', tps: [] };
-  const tps = (t.tps && t.tps.length ? t.tps : ['', '']).map((p) => `<input class="tp" type="number" inputmode="decimal" step="any" value="${p}">`).join('');
-  return sheetTop(i ? 'تعديل فكرة' : 'فكرة جديدة') + `<div class="grid">
-  <label>الزوج<input id="i-sym" value="${esc(t.symbol)}" list="pairs" autocapitalize="characters"></label>
-  <label>الإطار الزمني<select id="i-tf">${['1m', '5m', '15m', '1h', '4h', '1d', '1w', '1M'].map((x) => `<option ${x === t.tf ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
-  <label>الاتجاه<select id="i-side"><option value="long" ${t.side === 'long' ? 'selected' : ''}>شراء Long</option><option value="short" ${t.side === 'short' ? 'selected' : ''}>بيع Short</option></select></label><span></span>
-  <label>سعر الدخول<input id="i-en" type="number" inputmode="decimal" step="any" value="${t.entry || ''}"></label>
-  <label>وقف الخسارة<input id="i-st" type="number" inputmode="decimal" step="any" value="${t.stop || ''}"></label></div>
-  <datalist id="pairs">${['BTCUSDT', 'ETHUSDT', 'BNBUSDT', 'SOLUSDT', 'XRPUSDT', 'DOGEUSDT', 'FHEUSDT', 'CLOUSDT'].map((x) => `<option>${x}</option>`).join('')}</datalist>
-  <div class="card" style="margin-top:8px"><div class="row"><b>الأهداف</b><button class="s" data-a="addtp">+ هدف</button></div><div class="grid g3" id="tps">${tps}</div></div>
-  <div class="card"><b>حجم الصفقة</b><div class="grid"><label>طريقة الإدخال<select id="i-sm"><option value="qty" ${t.sizeMode !== 'usd' ? 'selected' : ''}>الكمية (وحدات)</option><option value="usd" ${t.sizeMode === 'usd' ? 'selected' : ''}>الحجم بالدولار USD</option></select></label>
-  <label>الحجم<input id="i-size" type="number" inputmode="decimal" step="any" value="${(t.sizeMode === 'usd' ? t.usd : t.qty) || ''}"></label></div></div>
-  <label>الاستراتيجية<input id="i-str" value="${esc(t.strategy)}"></label><label style="margin-top:8px">سبب الفكرة<textarea id="i-why" rows="2">${esc(t.reason)}</textarea></label>
-  <label style="margin-top:8px">ملاحظة<input id="i-note" value="${esc(t.note)}"></label>
-  <div class="card" id="i-prev" style="margin-top:10px"></div><div class="err" id="i-err"></div>
-  <div class="row"><button class="p" data-a="isave">حفظ الفكرة</button><button class="s" style="margin-top:10px" data-a="cancel">إلغاء</button></div>`;
-}
-act.back = function () { go(() => { ui.page = null; }, true); };
-act.open = function (d) {
-  const it = DIR.flatMap((s) => s[2]).find((x) => x[0] === d.k), tg = it ? it[4] : 'page:' + d.k, [kind, id] = tg.split(':');
-  go(() => { if (kind === 'tab') { ui.tab = id; ui.page = null; } else if (kind === 'soon') { ui.page = 'soon'; ui.soon = id; } else ui.page = id; ui.filter = 'all'; }, true);
-};
-act.del = function (d) { if (ui.del === d.id) { S.trades = S.trades.filter((t) => t.id !== d.id); ui.del = null; persist('del_trade'); render(); } else { ui.del = d.id; const b = document.querySelector(`[data-a="del"][data-id="${d.id}"]`); if (b) b.textContent = 'تأكيد الحذف'; } };
-act.idel = function (d) { if (ui.del === d.id) { S.ideas = S.ideas.filter((i) => i.id !== d.id); ui.del = null; persist('del_idea'); render(); } else { ui.del = d.id; const b = document.querySelector(`[data-a="idel"][data-id="${d.id}"]`); if (b) b.textContent = 'تأكيد الحذف'; } };
-act.reset = function () { if (ui.del === 'all') { saveSnapshot('before_reset'); S.trades = []; S.ideas = []; ui.del = null; persist(); render(); } else { ui.del = 'all'; const b = document.querySelector('[data-a="reset"]'); if (b) b.textContent = 'تأكيد: حذف كل البيانات'; } };
+const sheetTop = (t) => `<div class="sbar"><button class="s back" data-a="cancel" aria-label="رجوع">→ رجوع</button><h1>${t}</h1></div>`;
+function showSheet(s) { ui.sy = window.scrollY; s.hidden = false; s.scrollTop = 0; history.pushState({ sh: 1 }, ''); }
+function closeSheet(fn) { $('#sheet').hidden = true; form = null; ui.ideaForm = null; if (fn) fn(); window.scrollTo(0, ui.sy || 0); }
+function go(fn, push = true) { if (push) history.pushState({ p: ui.page, t: ui.tab }, ''); fn(); render(); scrollTo(0, 0); }
+const _ab = act.back, _ao = act.open, _at = act.tab, _ac = act.cancel;
+act.back = () => go(() => _ab());
+act.open = (d) => go(() => _ao(d));
+act.tab = (d) => { const same = !ui.page && ui.tab === d.k; go(() => _at(d), !same); };
+act.cancel = () => { if (history.state && history.state.sh) history.back(); else closeSheet(); };
+window.addEventListener('popstate', () => { const s = $('#sheet'); if (!s.hidden) { closeSheet(); return; } if (ui.page) { ui.page = null; render(); } });
 
+applyTheme(); render();
 if (LIVE) {
-  applyTheme(); applyBg(); render(); tick(true);
-  setInterval(() => tick(false), 5000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(true); });
-  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.__inst = e; });
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-} else { applyTheme(); applyBg(); render(); }
+  tick(); setInterval(tick, 5000); setInterval(() => { if (ui.tab === 'home' && !ui.page) loadGlobal(); }, 180000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.__inst = e; if (ui.tab === 'me' && !ui.page) render(); });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
 </script>
 </body>
 </html>
