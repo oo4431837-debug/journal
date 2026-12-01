@@ -719,8 +719,49 @@ function ideaWeightedTargetExit(i){
   if(!(total>0)) return null;
   return {price:weighted/total,shareTotal:total,parts};
 }
-function calcIdeaRealizedR(i, exitPrice){const dist=Math.abs((+i.entry||0)-(+i.stop||0));if(!dist)return 0;const long=i.side==='long',shares=ideaShares(i),ev=Array.isArray(i.events)?i.events:[];let realized=0,closed=0;for(let k=0;k<shares.length;k++){if(ev.some(e=>e.type==='tp_'+(k+1))){const r=(long?((i.tps[k]-i.entry)/dist):((i.entry-i.tps[k])/dist));realized+=(shares[k]/100)*r;closed+=shares[k];}}if(i.status==='target'&&closed<100){const k=(i.tps||[]).length-1;const r=Math.abs((i.tps[k]??i.entry)-i.entry)/dist;realized+=Math.max(0,100-closed)/100*r;closed=100;}if(['stopped','expired'].includes(i.status)&&closed<100){const px=exitPrice??i.trailingStop??i.stop;const r=(long?(px-i.entry):(i.entry-px))/dist;realized+=(Math.max(0,100-closed)/100)*r;}return realized;}
-const ideaR = (i) => (i.resR != null && !(i.status==='stopped' && (i.tpi||0)>0 && i.realizedPartialR==null)) ? i.resR : calcIdeaRealizedR(i);
+function ideaRBreakdown(i, exitPrice){
+  const dist=Math.abs((+i.entry||0)-(+i.stop||0));
+  if(!dist) return {r:0,parts:[],remainingPct:100,method:'invalid'};
+  const long=i.side==='long', shares=ideaShares(i), ev=Array.isArray(i.events)?i.events:[];
+  const hit=new Map();
+  ev.forEach(e=>{const m=/^tp_(\d+)$/.exec(e.type||'');if(m)hit.set(+m[1],e);});
+  let totalR=0,closedPct=0,parts=[];
+  for(let k=0;k<shares.length;k++){
+    const e=hit.get(k+1), pct=Math.max(0,+shares[k]||0);
+    if(!e||pct<=0||!i.tps?.[k]) continue;
+    const px=+i.tps[k], oneR=(long?(px-i.entry):(i.entry-px))/dist, contribution=pct/100*oneR;
+    totalR+=contribution;closedPct+=pct;
+    parts.push({label:'TP'+(k+1),price:px,pct,r:oneR,contribution});
+  }
+  let remainingPct=Math.max(0,100-closedPct);
+  if(remainingPct>0 && CLOSED_I.includes(i.status)){
+    let px=null,label='';
+    if(i.status==='target'){
+      const last=[...parts].reverse()[0];
+      if(last){px=last.price;label='الكمية المتبقية عند آخر هدف';}
+    } else {
+      const stopEvent=[...ev].reverse().find(e=>e.type==='trailing_hit'||e.type==='stop_hit');
+      px=exitPrice??stopEvent?.price??i.trailingStop??i.stop;
+      label=stopEvent?.type==='trailing_hit'?'الوقف المتحرك':'الوقف';
+    }
+    if(px!=null&&Number.isFinite(+px)){
+      const oneR=(long?(+px-i.entry):(i.entry-(+px)))/dist, contribution=remainingPct/100*oneR;
+      totalR+=contribution;parts.push({label,price:+px,pct:remainingPct,r:oneR,contribution});
+    }
+  }
+  // Legacy ideas without TP events: use the stored partial-R and settle only the remaining portion.
+  if(!hit.size && i.realizedPartialR!=null && CLOSED_I.includes(i.status) && i.status!=='target'){
+    const legacy=+i.realizedPartialR||0;
+    const hitPct=shares.slice(0,Math.max(0,+i.tpi||0)).reduce((a,b)=>a+b,0);
+    const pct=Math.max(0,100-hitPct), stopEvent=[...ev].reverse().find(e=>e.type==='trailing_hit'||e.type==='stop_hit');
+    const px=exitPrice??stopEvent?.price??i.trailingStop??i.stop;
+    const rem=(long?(+px-i.entry):(i.entry-(+px)))/dist;
+    return {r:legacy+pct/100*rem,parts:[{label:'الأهداف السابقة المحفوظة',pct:hitPct,contribution:legacy},{label:'الخروج المتبقي',price:+px,pct,r:rem,contribution:pct/100*rem}],remainingPct:0,method:'legacy'};
+  }
+  return {r:totalR,parts,remainingPct,method:'weighted'};
+}
+function calcIdeaRealizedR(i, exitPrice){return ideaRBreakdown(i,exitPrice).r;}
+const ideaR = (i) => calcIdeaRealizedR(i);
 
 const dayKey = (ts) => new Date(ts).toDateString();
 function streak() {
@@ -731,10 +772,10 @@ function streak() {
 const row = (a, b, k) => `<div class="row"><span class="mut">${a}</span><b class="${k || ''}">${b}</b></div>`;
 
 function ideaCard(i) {
-  const c = calc({ ...i, qty: i.qty || 1, sizeMode: 'qty' }), r = ideaR(i), open = ui.open === i.id;
+  const c = calc({ ...i, qty: i.qty || 1, sizeMode: 'qty' }), rb = ideaRBreakdown(i), r = rb.r, open = ui.open === i.id;
   const hitCount = i.tpi || 0;
   const evs = Array.isArray(i.events) ? i.events : [];
-  const det = open ? `<div style="margin-top:8px">${row('تاريخ التسجيل', fmtDateTime(i.at))}${row('الدخول', f(i.entry, 6))}${row('الوقف', f(i.stop, 6))}${i.trailingStop != null ? row('الوقف المتحرك', f(i.trailingStop, 6), 'ac') : ''}${row('الأهداف', (i.tps || []).map((p, k) => (k < hitCount ? '✓ ' : '') + f(p, 6) + ' (' + f(c.rrs[k], 1) + 'R)').join('، ') || '-')}
+  const det = open ? `<div style="margin-top:8px">${row('تاريخ التسجيل', fmtDateTime(i.at))}${row('الدخول', f(i.entry, 6))}${row('الوقف', f(i.stop, 6))}${i.trailingStop != null ? row('الوقف المتحرك', f(i.trailingStop, 6), 'ac') : ''}${row('الأهداف', (i.tps || []).map((p, k) => (k < hitCount ? '✓ ' : '') + f(p, 6) + ' (' + f(c.rrs[k], 1) + 'R · ' + f(ideaShares(i)[k],0) + '%)').join('، ') || '-')}${row('تفصيل R المحقق', rb.parts.map(p=>`${p.label}: ${f(p.pct,1)}% × ${f(p.r,2)}R = ${f(p.contribution,2)}R`).join(' + ') || 'لا توجد أجزاء خروج محققة')}${row('صافي R الموزون', f(r,2)+'R', cls(r))}
     ${i.cur != null ? row('السعر المتابع', f(i.cur, 6)) : ''}${i.qty > 0 ? row('الحجم (مقترح 1R)', f(i.qty, 6) + ' وحدة · ' + f(i.usd) + ' $') + row('المخاطرة 1R', f(c.risk) + ' $', 'dn') : ''}${i.strategy ? row('الاستراتيجية', esc(i.strategy)) : ''}
     ${i.reason ? `<div class="mut">${esc(i.reason)}</div>` : ''}${i.note ? `<div class="mut">${esc(i.note)}</div>` : ''}
     ${evs.length ? `<div class="evlog"><b>سجل الأحداث التلقائي (التاريخ والوقت):</b>${evs.slice().reverse().map((ev) => `<div>• ${esc(ev.label)} @ <span class="num">${f(ev.price, 6)}</span> <span class="mut">(${fmtDateTime(ev.at)})</span></div>`).join('')}</div>` : ''}
@@ -1030,7 +1071,7 @@ function preview() {
   const c = calc({ ...t, exit: t.exit > 0 ? t.exit : null }), r = (a, b, k) => `<div class="row"><span class="mut">${a}</span><b class="${k || ''}">${b}</b></div>`;
   const sh = normalizeTpShares(t);
   e.innerHTML = r('الكمية الكلية', f(c.totalQty, 6)) + r('القيمة بالدولار', f(c.usd) + ' $') + r('المخاطرة', f(c.risk) + ' $ (' + f((c.risk / S.set.balance) * 100) + '% من الرصيد)', 'dn')
-    + c.rrs.map((x, i) => r(`هدف ${i + 1} (${f(sh[i], 0)}% كمية = ${f(c.totalQty * (sh[i] || 0) / 100, 4)})`, '1 : ' + f(x), 'up')).join('') + (c.pnl != null ? r('الصافي', f(c.pnl) + ' $ · ' + f(c.r) + 'R', cls(c.pnl)) : '');
+    + c.rrs.map((x, i) => r(`هدف ${i + 1} (${f(sh[i], 0)}% كمية = ${f(c.totalQty * (sh[i] || 0) / 100, 4)})`, '1 : ' + f(x), 'up')).join('') + (c.rrs.length ? r('R المستهدف الموزون حسب النسب', f(c.rrs.reduce((sum,x,i)=>sum+(sh[i]||0)/100*x,0),2)+'R', 'up') : '') + (c.pnl != null ? r('الصافي', f(c.pnl) + ' $ · ' + f(c.r) + 'R', cls(c.pnl)) : '');
 }
 function openSheet(t) {
   saveScrollNow();
