@@ -704,6 +704,21 @@ function ensure() {
 }
 ensure();
 function ideaShares(i){const n=(i.tps||[]).length;let a=Array.isArray(i.tpShares)?i.tpShares.slice(0,n).map(x=>Math.max(0,+x||0)):[];if(!a.length&&n)a=Array(n).fill(100/n);while(a.length<n)a.push(0);const total=a.reduce((x,y)=>x+y,0);return total>100&&total>0?a.map(x=>x*100/total):a;}
+function ideaWeightedTargetExit(i){
+  if(!i || i.status!=='target' || !Array.isArray(i.tps) || i.tps.length<2) return null;
+  const ev=Array.isArray(i.events)?i.events:[];
+  const hit=new Set(ev.filter(e=>/^tp_\d+$/.test(e.type||'')).map(e=>Number(String(e.type).slice(3))));
+  if(!hit.has(1)||!hit.has(2)) return null;
+  const shares=ideaShares(i); let weighted=0,total=0,parts=[];
+  for(let k=0;k<i.tps.length;k++){
+    if(!hit.has(k+1)) continue;
+    const px=Number(i.tps[k]), pct=Number(shares[k]||0);
+    if(!(px>0&&pct>0)) continue;
+    weighted+=px*pct; total+=pct; parts.push({target:k+1,price:px,share:pct});
+  }
+  if(!(total>0)) return null;
+  return {price:weighted/total,shareTotal:total,parts};
+}
 function calcIdeaRealizedR(i, exitPrice){const dist=Math.abs((+i.entry||0)-(+i.stop||0));if(!dist)return 0;const long=i.side==='long',shares=ideaShares(i),ev=Array.isArray(i.events)?i.events:[];let realized=0,closed=0;for(let k=0;k<shares.length;k++){if(ev.some(e=>e.type==='tp_'+(k+1))){const r=(long?((i.tps[k]-i.entry)/dist):((i.entry-i.tps[k])/dist));realized+=(shares[k]/100)*r;closed+=shares[k];}}if(i.status==='target'&&closed<100){const k=(i.tps||[]).length-1;const r=Math.abs((i.tps[k]??i.entry)-i.entry)/dist;realized+=Math.max(0,100-closed)/100*r;closed=100;}if(['stopped','expired'].includes(i.status)&&closed<100){const px=exitPrice??i.trailingStop??i.stop;const r=(long?(px-i.entry):(i.entry-px))/dist;realized+=(Math.max(0,100-closed)/100)*r;}return realized;}
 const ideaR = (i) => (i.resR != null && !(i.status==='stopped' && (i.tpi||0)>0 && i.realizedPartialR==null)) ? i.resR : calcIdeaRealizedR(i);
 
@@ -964,7 +979,7 @@ function sheetHtml(t) {
   <div class="card"><b>حجم الصفقة</b><div class="seg"><button class="${t.sizeMode === 'qty' ? 'on' : ''}" data-a="smode" data-k="qty">الكمية</button><button class="${t.sizeMode === 'usd' ? 'on' : ''}" data-a="smode" data-k="usd">الدولار USD</button></div>
   <div class="grid"><label id="f-sl">${t.sizeMode === 'usd' ? 'الحجم (USD)' : 'الكمية (وحدات)'}<input id="f-size" type="number" inputmode="decimal" step="any" value="${(t.sizeMode === 'usd' ? t.usd : t.qty) || ''}"></label>
   <label>الرسوم (USD)<input id="f-fees" type="number" inputmode="decimal" step="any" value="${t.fees || 0}"></label><label id="f-lev-wrap" ${t.paper ? '' : 'hidden'}>الرافعة الافتراضية (اختياري)<input id="f-lev" type="number" inputmode="decimal" min="1" step="any" value="${t.lev || ''}" placeholder="مثال 5"></label></div></div>
-  <label id="f-exw" ${t.status === 'closed' ? '' : 'hidden'}>سعر الخروج الفعلي<input id="f-ex" type="number" inputmode="decimal" step="any" value="${t.exit || ''}"></label>
+  <label id="f-exw" ${t.status === 'closed' ? '' : 'hidden'}>سعر الخروج الفعلي<input id="f-ex" type="number" inputmode="decimal" step="any" value="${t.exit || ''}">${t.autoExitPrice ? `<span class="mut" id="f-ex-hint">✓ محسوب تلقائياً من متوسط الأهداف الموزون: ${f(t.exit,8)} — يمكنك تغييره يدوياً قبل الحفظ</span>` : ''}</label>
   <label style="margin-top:8px">الاستراتيجية<input id="f-str" list="strs" value="${esc(t.strategy)}"></label><datalist id="strs">${[...new Set(S.trades.map((x) => x.strategy).filter(Boolean))].map((x) => `<option>${esc(x)}</option>`).join('')}</datalist>
   <label style="margin-top:8px">سبب الدخول<textarea id="f-why" rows="2">${esc(t.reason)}</textarea></label>
   <label style="margin-top:8px">الحالة النفسية والملاحظات<textarea id="f-notes" rows="2">${esc(t.notes)}</textarea></label>
@@ -997,6 +1012,7 @@ function readForm() {
     fees: num(g('f-fees')) || 0,
     lev: $('#f-lev') ? (num($('#f-lev').value) || null) : (form.lev || null),
     exit: g('f-status') === 'closed' ? num(g('f-ex')) : null,
+    autoExitPrice: !!form.autoExitPrice && g('f-status') === 'closed' && Math.abs(num(g('f-ex'))-(+form.exit||0)) < Math.max(1e-10,Math.abs(+form.exit||0)*1e-10),
     strategy: g('f-str').trim(),
     reason: g('f-why').trim(),
     notes: g('f-notes').trim(),
@@ -1929,8 +1945,13 @@ Object.assign(act, {
     const s1 = calc1RSuggestion(i.entry, i.stop);
     const usdVal = i.usd > 0 ? i.usd : (s1.valid ? +s1.usd.toFixed(2) : 0);
     const qtyVal = i.qty > 0 ? i.qty : (s1.valid ? +s1.qty.toFixed(6) : 0);
-    S.ideas = S.ideas.map((x) => (x.id === i.id && x.status === 'pending' ? { ...x, status: 'active' } : x)); persist();
-    openSheet({ symbol: i.symbol, tf: i.tf || '1h', side: i.side, status: 'open', sizeMode: i.sizeMode || 'usd', entry: i.entry, stop: i.stop, tps: i.tps || [], tpShares: normalizeTpShares(i), remFactor: 1, realizedPartial: 0, tpi: 0, qty: qtyVal, usd: usdVal, strategy: i.strategy, reason: i.reason, notes: i.note, fees: 0, openedAt: now, updatedAt: now, events: [{ type: 'from_idea', label: 'تحويل من فكرة إلى صفقة مفتوحة', price: i.entry, at: now }] });
+    const weightedExit = ideaWeightedTargetExit(i);
+    const alreadyClosed = !!weightedExit;
+    if(!alreadyClosed) S.ideas = S.ideas.map((x) => (x.id === i.id && x.status === 'pending' ? { ...x, status: 'active' } : x));
+    persist();
+    const tradeEvents=[{ type:'from_idea', label:alreadyClosed?'تحويل فكرة ناجحة مغلقة إلى صفقة مغلقة':'تحويل من فكرة إلى صفقة مفتوحة', price:i.entry, at:now }];
+    if(alreadyClosed) weightedExit.parts.forEach(part=>tradeEvents.push({type:'target_exit',label:`خروج موزون عند TP${part.target} (${f(part.share,2)}%)`,price:part.price,at:now}));
+    openSheet({ symbol: i.symbol, tf: i.tf || '1h', side: i.side, status: alreadyClosed?'closed':'open', sizeMode: i.sizeMode || 'usd', entry: i.entry, stop: i.stop, tps: i.tps || [], tpShares: normalizeTpShares(i), remFactor: 1, realizedPartial: 0, tpi: alreadyClosed?weightedExit.parts.length:0, qty: qtyVal, usd: usdVal, exit: alreadyClosed?weightedExit.price:null, autoExitPrice:alreadyClosed, exitCalculation:alreadyClosed?{method:'weighted_targets',shareTotal:weightedExit.shareTotal,parts:weightedExit.parts}:null, strategy: i.strategy, reason: i.reason, notes: i.note, fees: 0, openedAt: i.at || now, closedAt:alreadyClosed?now:null, updatedAt: now, events: tradeEvents });
   },
   wadd() { const s = $('#w-sym').value.trim().toUpperCase(); if (!/^[A-Z0-9]{3,20}$/.test(s)) { $('#w-err').textContent = 'رمز غير صالح'; return; } S.watch.unshift({ id: nid(), symbol: s, level: num($('#w-lv').value) || null, note: $('#w-note').value.trim().slice(0, 200) }); persist(); render(); },
   wdel(d) { S.watch = S.watch.filter((x) => x.id !== d.id); persist(); render(); },
