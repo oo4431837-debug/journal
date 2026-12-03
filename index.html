@@ -2180,6 +2180,7 @@ const SCD = {
   chg: '',
   useStretch: true,
   maxStretchPct: 12,
+  stretchPeriod: 50,
   mv: 5,
   scanMode: 'hybrid'
 };
@@ -2231,25 +2232,38 @@ function evalSideCond(x, c, sideDir) {
     chk(true, m * x.c >= c.chg, `زخم 24س ${sg(x.c)}${f(x.c, 1)}%`, `زخم 24س ${f(x.c, 1)}%`);
   }
 
-  const distMa = t === 's' ? a.distS50Pct : a.distE50Pct;
+  // Stretch reference is explicitly the selected MA family + period; default remains MA50.
+  const stretchPeriod = [50, 100, 200].includes(Number(c.stretchPeriod)) ? Number(c.stretchPeriod) : 50;
+  const stretchKey = t + stretchPeriod;
+  const distKey = `dist${t.toUpperCase()}${stretchPeriod}Pct`;
+  const distMa = a[distKey];
+  const stretchName = `${t.toUpperCase()}${stretchPeriod}`;
   if (c.useStretch !== false && has(c.maxStretchPct) && c.maxStretchPct > 0 && distMa != null) {
     const overExtended = m > 0 ? distMa > c.maxStretchPct : distMa < -c.maxStretchPct;
-    chk(true, !overExtended, `البُعد عن المتوسط ${f(Math.abs(distMa), 1)}% مقبول`, `تمدد مفرط عن المتوسط (${f(Math.abs(distMa), 1)}%)`);
+    chk(true, !overExtended, `البُعد عن ${stretchName} ${f(Math.abs(distMa), 2)}% مقبول (الحد ${f(c.maxStretchPct,2)}%)`, `تمدد مفرط عن ${stretchName}: ${f(Math.abs(distMa), 2)}% (الحد ${f(c.maxStretchPct,2)}%)`);
   }
 
   return { side: sideDir, pass: bad.length === 0 && ok.length > 0, ok, bad };
 }
 
 function evalCond(x, c) {
-  if (c.side === 'both') {
-    const l = evalSideCond(x, c, 'long');
-    const sh = evalSideCond(x, c, 'short');
-    if (l.pass && !sh.pass) return l;
-    if (sh.pass && !l.pass) return sh;
-    if (l.pass && sh.pass) return l.ok.length >= sh.ok.length ? l : sh;
-    return l.ok.length >= sh.ok.length ? l : sh;
-  }
-  return evalSideCond(x, c, c.side);
+  if (c.side !== 'both') return evalSideCond(x, c, c.side);
+  const l = evalSideCond(x, c, 'long');
+  const sh = evalSideCond(x, c, 'short');
+  // Never combine long and short badges. Select exactly one directional evaluation.
+  if (l.pass && !sh.pass) return l;
+  if (sh.pass && !l.pass) return sh;
+  const higher = x.htf && x.htf.trend;
+  const htfIsHigher = tfMinutes(c.htf) > tfMinutes(c.iv);
+  const bias = htfIsHigher && (higher === 'up' || higher === 'down')
+    ? (higher === 'up' ? 'long' : 'short')
+    : (x.a && (x.a.trend === 'up' || x.a.trend === 'down'))
+      ? (x.a.trend === 'up' ? 'long' : 'short')
+      : null;
+  if (bias) return bias === 'long' ? l : sh;
+  // With no directional data, choose the side with fewer failed checks; ties are deterministic.
+  if (l.bad.length !== sh.bad.length) return l.bad.length < sh.bad.length ? l : sh;
+  return l.ok.length >= sh.ok.length ? l : sh;
 }
 
 function scLevels(x, c, sideOverride) {
@@ -2414,7 +2428,7 @@ pages.scanner = () => {
     </div>
     <label style="margin-top:6px">سلوك MACD عند التفعيل<select data-sc="macdMode">${o(['any', 'cross'], c.macdMode || 'any', { any: 'اتجاه/زخم متوافق', cross: 'تقاطع حديث فقط' })}</select></label>
   </div>
-  <div class="gf">${nm('rmin', 'RSI من')}${nm('rmax', 'RSI إلى')}${nm('maxStretchPct', 'أقصى بُعد عن المتوسط %')}${nm('vmin', 'الحجم ≥ (× متوسط 20)')}${nm('chg', 'زخم 24س ≥ %')}${nm('mv', 'أدنى حجم 24س (مليون $)')}</div>
+  <div class="gf">${nm('rmin', 'RSI من')}${nm('rmax', 'RSI إلى')}${nm('maxStretchPct', 'أقصى بُعد عن المتوسط %')}<label>مرجع قياس التمدد<select data-sc="stretchPeriod">${o([50,100,200], c.stretchPeriod || 50, {50:'EMA/SMA 50',100:'EMA/SMA 100',200:'EMA/SMA 200'})}</select></label>${nm('vmin', 'الحجم ≥ (× متوسط 20)')}${nm('chg', 'زخم 24س ≥ %')}${nm('mv', 'أدنى حجم 24س (مليون $)')}</div>
   <button class="p" data-a="scan">بحث / مسح الآن</button></div><div id="sc-prog" class="mut"></div><div id="sc">${scHtml()}</div>
   <div class="mut">ينسّق الفريم الصغير للدخول مع الفريم الأعلى للدعوم والمقاومات والاتجاه العام، مع إمكانية تعديل أي فريم أو شرط يدوياً.</div>`;
 };
