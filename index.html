@@ -1875,7 +1875,7 @@ Object.assign(act, {
   async chload() {
     const s = ($('#ch-s').value || 'BTCUSDT').trim().toUpperCase(), iv = $('#ch-i').value || '1h', box = $('#ch'); if (!okSym(s)) { box.textContent = 'رمز غير صالح'; return; }
     ui.ch = { s, i: iv };
-    try { const kk = await getK(s, iv, 300), k = kk.slice(-120), a = analyze(k), first = k[0].o, ia = indAll(kk); ia.intervalLabel = iv; box.innerHTML = `<div class="row"><b>${esc(s)} · ${iv}</b><b class="${cls(a.p - first)}">${f(a.p, 6)}</b></div>${chartSvg(k)}<div class="mut">الأزرق EMA20 والبرتقالي EMA50 · اسحب بإصبعك أو حرّك المؤشر فوق الشموع لقراءة بيانات كل شمعة</div><div style="margin-top:8px">${sigTags(a)}</div><div class="row" style="margin-top:8px"><button class="s" data-a="wscan" data-s="${esc(s)}">فحص هذه العملة</button><button class="s" data-a="waddquick" data-s="${esc(s)}">إضافة للمتابعة</button></div>${indHtml(ia)}${row('أقرب دعم', lvl(a.sup))}${row('أقرب مقاومة', lvl(a.res))}${row('ATR', f(a.atr, 6))}`; attachChartCrosshair(box); mountDepth(box,s,ui.kh[s]===2); }
+    try { const kk = await getK(s, iv, 300), k = kk.slice(-120), a = analyze(k), first = k[0].o, ia = indAll(kk); ia.intervalLabel = iv; box.innerHTML = `<div class="row"><b>${esc(s)} · ${iv}</b><b class="${cls(a.p - first)}">${f(a.p, 6)} · آخر شمعة مغلقة</b></div>${chartSvg(k)}<div class="mut">الأزرق EMA20 والبرتقالي EMA50 · اسحب بإصبعك أو حرّك المؤشر فوق الشموع لقراءة بيانات كل شمعة</div><div style="margin-top:8px">${sigTags(a)}</div><div class="row" style="margin-top:8px"><button class="s" data-a="wscan" data-s="${esc(s)}">فحص هذه العملة</button><button class="s" data-a="waddquick" data-s="${esc(s)}">إضافة للمتابعة</button></div>${indHtml(ia)}${row('أقرب دعم', lvl(a.sup))}${row('أقرب مقاومة', lvl(a.res))}${row('ATR', f(a.atr, 6))}`; attachChartCrosshair(box); mountDepth(box,s,ui.kh[s]===2); }
     catch (e) { box.textContent = 'تعذر تحميل الشارت. تحقق من الرمز والاتصال.'; }
   },
   async liqload() {
@@ -2210,14 +2210,16 @@ function supertrendHtml(a, iv, period, multiplier){
 // Experimental closed-candle evidence; no future pivots or inferred order-book liquidity.
 function mountDepth(box,s,futures){
  const panel=document.createElement('div');panel.className='card';box.appendChild(panel);
- const base=futures?BF+'/fapi/v1/':BN+'/api/v3/';let previous=null, lastExtra=0, extra='';
+ const base=futures?BF+'/fapi/v1/':BN+'/api/v3/';let previous=null, lastExtra=0, extra='', step=s==='BTWUSDT'?0.1:0, cached=null;
+ const group=(rows,ask)=>{if(!step)return rows;const m=new Map();for(const [p,q] of rows){const i=ask?Math.ceil(p/step-1e-8):Math.floor(p/step+1e-8);m.set(i,(m.get(i)||0)+q);}return [...m].sort((a,b)=>ask?a[0]-b[0]:b[0]-a[0]).map(([i,q])=>[Number((i*step).toPrecision(12)),q]);};
  async function update(){if(!panel.isConnected)return;
- try{const d=await tmo(base+'depth?symbol='+encodeURIComponent(s)+'&limit=50');if(!panel.isConnected)return;
+ try{const d=await tmo(base+'depth?symbol='+encodeURIComponent(s)+'&limit=1000');if(!panel.isConnected)return;
  const bids=d.bids.map(x=>x.map(Number)),asks=d.asks.map(x=>x.map(Number));const sum=x=>x.reduce((v,r)=>v+r[0]*r[1],0), bv=sum(bids),av=sum(asks),pct=100*bv/(bv+av), mid=(bids[0][0]+asks[0][0])/2;
  const wall=x=>x.reduce((a,b)=>a[0]*a[1]>b[0]*b[1]?a:b);const bw=wall(bids),aw=wall(asks);
+ const gb=group(bids,false),ga=group(asks,true);const maxQ=Math.max(1,...gb.map(r=>r[1]),...ga.map(r=>r[1]));
  const persistWall=previous&&previous[0]===bw[0]&&previous[1]===aw[0];previous=[bw[0],aw[0]];
  if(Date.now()-lastExtra>30000){lastExtra=Date.now();const jobs=[tmo(base+'aggTrades?symbol='+s+'&limit=500')];if(futures)jobs.push(tmo(base+'openInterest?symbol='+s),tmo(base+'premiumIndex?symbol='+s),tmo(BF+'/futures/data/openInterestHist?symbol='+s+'&period=5m&limit=2'));const r=await Promise.allSettled(jobs),val=i=>r[i]?.status==='fulfilled'?r[i].value:null, tr=val(0),oi=val(1),fund=val(2),hist=val(3);extra=row('صافي حجم آخر 500 صفقة منفذة (نافذة متحركة)',Array.isArray(tr)?f(tr.reduce((v,t)=>v+(t.m?-1:1)*Number(t.q),0),4):'غير متاح')+row('Open Interest',oi?f(+oi.openInterest,4):'غير متاح')+row('تغير OI خلال 5 دقائق',hist?.length===2&&+hist[0].sumOpenInterest>0?f(100*(hist[1].sumOpenInterest/hist[0].sumOpenInterest-1),2)+'%':'غير متاح')+row('Funding Rate',fund?f(100*Number(fund.lastFundingRate),4)+'%':'غير متاح');}
- panel.innerHTML='<b>دفتر الطلبات — '+esc(s)+' · '+(futures?'Binance Futures':'Binance Spot')+'</b>'+row('وقت التحديث',new Date().toLocaleTimeString())+row('شراء / بيع (قيمة 50 مستوى)',f(pct,2)+'% / '+f(100-pct,2)+'%')+row('Spread',f(100*(asks[0][0]-bids[0][0])/mid,4)+'%')+row('أكبر طلب شراء / بيع',f(bw[0],8)+' / '+f(aw[0],8))+row('ثبات سعر أكبر طلبين بين لقطتين',persistWall?'نعم':'غير مؤكد')+'<div class="wrap"><table><tr><th>شراء</th><th>كمية</th><th>بيع</th><th>كمية</th></tr>'+bids.slice(0,20).map((b,i)=>'<tr><td class="up">'+b[0]+'</td><td>'+b[1]+'</td><td class="dn">'+(asks[i]?.[0]??'-')+'</td><td>'+(asks[i]?.[1]??'-')+'</td></tr>').join('')+'</table></div>'+extra+'<div class="mut">الأوامر قابلة للإلغاء؛ ليست سيولة منفذة. تحديث كل 5 ثوانٍ أثناء فتح الشارت.</div>';
+ panel.innerHTML='<b>دفتر الطلبات — '+esc(s)+' · '+(futures?'Binance Futures':'Binance Spot')+'</b>'+row('وقت التحديث',new Date().toLocaleTimeString())+row('شراء / بيع (قيمة المستويات المستلمة)',f(pct,2)+'% / '+f(100-pct,2)+'%')+row('Spread',f(100*(asks[0][0]-bids[0][0])/mid,4)+'%')+row('أكبر طلب شراء / بيع',f(bw[0],8)+' / '+f(aw[0],8))+row('ثبات سعر أكبر طلبين بين لقطتين',persistWall?'نعم':'غير مؤكد')+'<div style="display:flex;height:8px;margin:12px 0"><div style="background:#25b88a;width:'+pct+'%"></div><div style="background:#e85b70;flex:1"></div></div><label>تجميع الأسعار<select class="depth-step">'+[0,0.000001,0.00001,0.0001,0.001,0.01,0.1,1,10].map(v=>'<option value="'+v+'" '+(v===step?'selected':'')+'>'+(v||'بدون تجميع')+'</option>').join('')+'</select></label><div class="mut">التجميع من العمق المستلم فقط؛ آخر نطاق قد يكون ناقصاً.</div><div class="wrap"><table><tr><th>شراء</th><th>كمية</th><th>بيع</th><th>كمية</th></tr>'+Array.from({length:Math.min(20,Math.max(gb.length,ga.length))},(_,i)=>{const b=gb[i],a=ga[i];return '<tr><td class="up">'+(b?.[0]??'-')+'</td><td style="background:linear-gradient(to left,#25b88a33 '+(100*(b?.[1]||0)/maxQ)+'%,transparent 0)">'+(b?f(b[1],2):'-')+'</td><td class="dn">'+(a?.[0]??'-')+'</td><td style="background:linear-gradient(to right,#e85b7033 '+(100*(a?.[1]||0)/maxQ)+'%,transparent 0)">'+(a?f(a[1],2):'-')+'</td></tr>';}).join('')+'</table></div>'+extra+'<div class="mut">الأوامر قابلة للإلغاء؛ ليست سيولة منفذة. تحديث كل 5 ثوانٍ أثناء فتح الشارت.</div>';panel.querySelector('.depth-step').onchange=e=>{step=Number(e.target.value);};
  }catch(e){panel.textContent='دفتر الطلبات غير متاح حالياً؛ ستتم إعادة المحاولة.';}if(panel.isConnected)setTimeout(update,5000);}
  update();
 }
@@ -2318,11 +2320,20 @@ function indHtml(a, ty) {
   const macdDesc = mObj.line == null ? '-' : `Line ${f(mObj.line,6)} · Signal ${f(mObj.sig,6)} · <span class="${(mObj.hist || 0) >= 0 ? 'up' : 'dn'}">Hist ${sg(mObj.hist)}${f(mObj.hist,6)}</span>${mObj.cross ? ` · <b>تقاطع ${mObj.cross === 'up' ? 'صاعد' : 'هابط'} في آخر شمعة مغلقة</b>` : ''}`;
   return `<div style="margin-top:8px">${st(a.e9, 'EMA 9', a.e9 ? ((a.p-a.e9)/a.e9)*100 : null)}${st(a.e21, 'EMA 21', a.e21 ? ((a.p-a.e21)/a.e21)*100 : null)}${st(a[t + '50'], L + ' 50', d50)}${st(a[t + '100'], L + ' 100', d100)}${st(a[t + '200'], L + ' 200', d200)}${row('RSI (7) / (14) / (21)', [a.rsi7,a.rsi14,a.rsi21].map((v,i)=>`RSI(${[7,14,21][i]}) = ${f(v,2)}`).join(' · '))}${row('MACD (12,26,9)', macdDesc)}${a.volr != null ? row('حجم آخر شمعة مغلقة', '×' + f(a.volr, 2) + ' من متوسط 20') : ''}${row('ADX (14)',f(a.adx,2))}${row('DI+ / DI-',f(a.diPlus,2)+' / '+f(a.diMinus,2))}${row('VWAP متحرك (20 شمعة)',f(a.vwap,6))}${supertrendHtml(a, a.intervalLabel || '-', a.supertrendPeriod, a.supertrendMultiplier)}</div>`;
 }
+let scanNextRequest=0, scanCooldown=0;
+async function pacedScanRequest(url){
+ for(let attempt=0;attempt<3;attempt++){
+  const slot=Math.max(Date.now(),scanNextRequest,scanCooldown);scanNextRequest=slot+350;
+  await new Promise(r=>setTimeout(r,Math.max(0,slot-Date.now())));
+  while(Date.now()<scanCooldown)await new Promise(r=>setTimeout(r,Math.max(0,scanCooldown-Date.now())));
+  try{return await tmo(url,12000);}catch(e){if(/http 418/.test(String(e))){scanCooldown=Date.now()+120000;throw e;}if(/http 429/.test(String(e)))scanCooldown=Math.max(scanCooldown,Date.now()+60000);else if(/http 4\d\d/.test(String(e)))throw e;if(attempt===2)throw e;await new Promise(r=>setTimeout(r,1000*(attempt+1)));}
+ }
+}
 async function scanK(sym, iv, n, source) {
  const fut=source==='Binance Futures';
  if(!fut && !['Binance Spot','Binance Vision'].includes(source)) throw Error('unsupported market');
  const base=fut?BF+'/fapi/v1/':source==='Binance Vision'?'https://data-api.binance.vision/api/v3/':BN+'/api/v3/';
- const raw=await tmo(base+'klines?symbol='+encodeURIComponent(sym)+'&interval='+encodeURIComponent(iv)+'&limit='+n,10000);
+ const raw=await pacedScanRequest(base+'klines?symbol='+encodeURIComponent(sym)+'&interval='+encodeURIComponent(iv)+'&limit='+n);
  return toK(raw).filter(k=>Number.isFinite(k.ct)&&k.ct<Date.now());
 }
 async function scanBooks(source){
@@ -2347,7 +2358,8 @@ const SCD = {
   iv: '1h',
   htf: '4h',
   side: 'both',
-  n: 100,
+  n: 0,
+  strictScan: true,
   ma: 'ema',
   use50: true,
   c50: true,
@@ -2381,7 +2393,7 @@ const SC_PRE = {
   bounce: { style: 'swing', iv: '1h', htf: '4h', side: 'long', use50: false, c50: false, use200: false, c200: false, useCx: false, cx: false, useRsi: true, rmin: 15, rmax: 38, useMacd: false, macdMode: 'any', useVol: true, vmin: 1.0, useStretch: false, maxStretchPct: 15 }
 };
 
-function scCfg() { if (!ui.sc.cfg) { let l = {}; try { l = JSON.parse(localStorage.getItem('tic_sc') || '{}'); } catch (e) {} ui.sc.cfg = { ...SCD, ...l }; } return ui.sc.cfg; }
+function scCfg() { if (!ui.sc.cfg) { let l = {}; try { l = JSON.parse(localStorage.getItem('tic_sc') || '{}'); } catch (e) {} ui.sc.cfg = { ...SCD, ...l }; if(!l.wideScanV5){ui.sc.cfg.n=0;ui.sc.cfg.strictScan=true;ui.sc.cfg.wideScanV5=true;} } return ui.sc.cfg; }
 const scSave = () => { try { localStorage.setItem('tic_sc', JSON.stringify(scCfg())); } catch (e) {} };
 
 function tfMinutes(tf) { const m = /^(\d+)([mhdwM])$/.exec(String(tf||'')); if(!m) return 0; const n=+m[1]; return n*({m:1,h:60,d:1440,w:10080,M:43200}[m[2]]||0); }
@@ -2528,6 +2540,8 @@ function collectIdeaQualityWarnings(x, c, v, includeIndicatorWarnings = true) {
     for(const q of setup.checks)if(!q.pass)warnings.push('تأكيد الاستراتيجية: '+q.label+' غير مكتمل');
     if(setup.type==='bounce') warnings.push('ارتداد معاكس للاتجاه الأعلى؛ ليس انعكاساً مؤكداً');
   }
+  if(!includeIndicatorWarnings){for(const w of (x.ev?.bad||[]))if(/RSI|تمدد|Supertrend/.test(w))warnings.push(w);}
+  if(c.scanMode!=='old' && v.validLevel && Math.abs(v.currentPrice-v.en)>0.25*Math.max(x.a.atr||0,1e-12))warnings.push('انتظار وصول السعر إلى منطقة الدخول وإعادة التأكيد؛ ليست إشارة تنفيذ');
   if (includeIndicatorWarnings && !x.ev?.pass && !warnings.length) warnings.push("لا توجد شروط مؤشرات مؤكدة");
   if (!x.spread) warnings.push("السبريد غير متاح للتحقق");
   if (!warnings.some(w=>w.includes("MACD")) && ((v.side === "short" && x.a.macd?.hist > 0) || (v.side === "long" && x.a.macd?.hist < 0))) warnings.push("زخم MACD معاكس للاتجاه المرشح");
@@ -2614,13 +2628,14 @@ function scanModeLabel(mode) { return ({old:'قديم',new:'جديد',hybrid:'م
 function scHtml() {
   const r = ui.sc.res; if (!r) return ui.sc.busy ? '' : '<div class="card mut">اضغط «بدء البحث» لفحص العملات حسب الوضع المختار.</div>';
   const candidates = r.items.filter(x => x.eligible);
-  const hit = candidates.filter(x => x.qualityCount===0).sort((a,b)=>(b.setup?.evidence||0)-(a.setup?.evidence||0)||b.v-a.v);
-  const warn = candidates.filter(x => x.qualityCount>0).sort((a,b)=>a.qualityCount-b.qualityCount || (b.setup?.evidence||0)-(a.setup?.evidence||0) || b.v-a.v);
-  ui.sc.map = ui.sc.map || {}; [...hit,...warn].forEach(x=>{ui.sc.map[x.s]=x;});
-  const filterNote = r.qSym ? ` · بحث مخصص عن: <b>${esc(r.qSym)}</b>` : ` · نطاق المسح: حتى ${r.total} عملة` ;
+  const strict=r.c.strictScan!==false&&!r.qSym;
+  const hit = candidates.filter(x => x.qualityCount===0 && (!strict || (x.levels.validRisk && x.htf && (r.mode==='old' ? x.indicatorPass : x.setup?.confirmed)))).sort((a,b)=>(b.setup?.evidence||0)-(a.setup?.evidence||0)||b.v-a.v);
+  const warn = candidates.filter(x => !hit.includes(x)).sort((a,b)=>a.qualityCount-b.qualityCount || (b.setup?.evidence||0)-(a.setup?.evidence||0) || b.v-a.v);
+  ui.sc.map = ui.sc.map || {}; [...hit,...(strict?[]:warn)].forEach(x=>{ui.sc.map[x.s]=x;});
+  const filterNote = r.qSym ? ` · بحث مخصص عن: <b>${esc(r.qSym)}</b>` : ` · نطاق المسح: ${r.total} من ${r.available??r.total} مؤهلة` ;
   const modeNote = `الوضع: <b>${scanModeLabel(r.mode)}</b>`;
-  const cards = arr => arr.length ? `<div class="cards scan-results">${arr.map(x=>`<div class="card idea scan-card ${x.qualityCount?'ac':(x.ev.side==='long'?'up':'dn')}"><div class="row"><b>${esc(x.s)} · ${SIDE[x.ev.side]}</b><b class="num">${f(x.a.p,6)}</b></div><div class="mut">مصدر الشموع: ${esc(x.marketSource || klineSourceLabel(x.s))}</div><div class="row"><span class="tag">${r.c.iv} · ${scanModeLabel(r.mode)}</span><span class="tag ${x.qualityCount?'warn':'up'}">${x.qualityCount?`${x.qualityCount} تحذير`:'بلا تحذيرات جودة'}</span><span class="tag">مؤشرات ${x.indicatorPass?'اجتاز':'لم يجتز'}</span></div>${htfWarningHtml(x,x.ev.side)}${spreadHtml(x)}<details><summary>المؤشرات والشروط</summary>${indHtml(x.a,r.c.ma)}${x.ev.ok.map(w=>`<div class="up">✓ ${esc(w)}</div>`).join('')}</details><div style="margin-top:8px">${row('الدخول المقترح',f(x.levels.en,6))}${row('الوقف الهيكلي',f(x.levels.st,6))}${targetRows(x.levels)}${row('مسافة الوقف',f(x.levels.stopPct,2)+'%')}<div class="st-summary">${row('Supertrend (ملخص)',x.a.supertrend?`${x.a.supertrend.direction==='up'?'صاعد':'هابط'} · ${f(x.a.supertrend.value,6)} · ${x.a.supertrend.flipped?'انقلاب حديث':'لا انقلاب حديث'}`:'غير متاح')}</div>${setupDetails(x,x.ev.side)}${row('المنطقة الهيكلية',x.levels.validLevel?'متاحة؛ ليست تأكيد دخول':'غير متاحة / بعيدة')}</div>${x.qualityWarnings.length?`<div class="err" style="margin-top:7px">${x.qualityWarnings.map((w,i)=>`${i+1}. ${esc(w)}`).join('<br>')}</div>`:'<div class="up">لا توجد تحذيرات مسجلة؛ ليس تأكيد دخول</div>'}<div class="row scan-actions" style="margin-top:9px"><button class="s" data-a="scidea2" data-s="${esc(x.s)}">＋ إلى الأفكار</button><button class="s" data-a="sctrade" data-s="${esc(x.s)}">＋ إلى الصفقات</button><button class="s" data-a="wchart" data-s="${esc(x.s)}">الشارت</button></div></div>`).join('')}</div>` : '<div class="card mut">لا توجد نتائج في هذه المجموعة.</div>';
-  return `<div class="mut" style="font-size:12px">فُحصت ${r.got} من ${r.total} عملة · ${modeNote} · ${esc(STYLE_LABEL[r.c.style]||r.c.style)} · ${r.c.iv}/${r.c.htf||'4h'} · ${SIDE[r.c.side]} · ${hms(r.t)} · المصدر ${esc(r.src)}${filterNote}</div><div class="grid g3"><div class="card"><b>${candidates.length}</b><div class="mut">نتائج مؤهلة</div></div><div class="card"><b>${hit.length}</b><div class="mut">بلا تحذيرات جودة</div></div><div class="card"><b>${warn.length}</b><div class="mut">تحتاج مراجعة</div></div></div><h2>نتائج بلا تحذيرات مسجلة (${hit.length})</h2>${cards(hit)}<h2>نتائج مع تحذيرات الجودة (${warn.length})</h2>${cards(warn)}`;
+  const cards = arr => arr.length ? `<div class="cards scan-results">${arr.map(x=>`<div class="card idea scan-card ${x.qualityCount?'ac':(x.ev.side==='long'?'up':'dn')}"><div class="row"><b>${esc(x.s)} · ${SIDE[x.ev.side]}</b><b class="num">${f(x.a.p,6)}</b></div><div class="mut">مصدر الشموع: ${esc(x.marketSource || klineSourceLabel(x.s))}</div><div class="row"><span class="tag">${r.c.iv} · ${scanModeLabel(r.mode)}</span><span class="tag ${x.qualityCount?'warn':'up'}">${x.qualityCount?`${x.qualityCount} تحذير`:'مراقبة بلا تحذيرات إضافية'}</span><span class="tag">مؤشرات ${x.indicatorPass?'اجتاز':'لم يجتز'}</span></div>${htfWarningHtml(x,x.ev.side)}${spreadHtml(x)}<details><summary>المؤشرات والشروط</summary>${indHtml(x.a,r.c.ma)}${x.ev.ok.map(w=>`<div class="up">✓ ${esc(w)}</div>`).join('')}</details><div style="margin-top:8px">${row('الدخول المقترح',f(x.levels.en,6))}${row('الوقف الهيكلي',f(x.levels.st,6))}${targetRows(x.levels)}${row('مسافة الوقف',f(x.levels.stopPct,2)+'%')}<div class="st-summary">${row('Supertrend (ملخص)',x.a.supertrend?`${x.a.supertrend.direction==='up'?'صاعد':'هابط'} · ${f(x.a.supertrend.value,6)} · ${x.a.supertrend.flipped?'انقلاب حديث':'لا انقلاب حديث'}`:'غير متاح')}</div>${setupDetails(x,x.ev.side)}${row('المنطقة الهيكلية',x.levels.validLevel?'متاحة؛ ليست تأكيد دخول':'غير متاحة / بعيدة')}</div>${x.qualityWarnings.length?`<div class="err" style="margin-top:7px">${x.qualityWarnings.map((w,i)=>`${i+1}. ${esc(w)}`).join('<br>')}</div>`:'<div class="up">لا توجد تحذيرات مسجلة؛ ليس تأكيد دخول</div>'}<div class="row scan-actions" style="margin-top:9px"><button class="s" data-a="scidea2" data-s="${esc(x.s)}">＋ إلى الأفكار</button><button class="s" data-a="sctrade" data-s="${esc(x.s)}">＋ إلى الصفقات</button><button class="s" data-a="wchart" data-s="${esc(x.s)}">الشارت</button></div></div>`).join('')}</div>` : '<div class="card mut">لا توجد نتائج في هذه المجموعة.</div>';
+  return `<div class="mut" style="font-size:12px">فُحصت ${r.got} من ${r.total} عملة · بيانات ناقصة/فشل: ${r.total-r.got+(r.htfMissing||0)} · ${modeNote} · ${esc(STYLE_LABEL[r.c.style]||r.c.style)} · ${r.c.iv}/${r.c.htf||'4h'} · ${SIDE[r.c.side]} · ${hms(r.t)} · المصدر ${esc(r.src)}${filterNote}</div><div class="grid g3"><div class="card"><b>${candidates.length}</b><div class="mut">نتائج مؤهلة</div></div><div class="card"><b>${hit.length}</b><div class="mut">مراقبة بلا تحذيرات إضافية</div></div><div class="card"><b>${warn.length}</b><div class="mut">تحتاج مراجعة</div></div></div><h2>مناطق مراقبة بلا تحذيرات إضافية (${hit.length})</h2>${cards(hit)}${strict?`<div class="mut">تم إخفاء ${warn.length} نتيجة غير مكتملة أو بتحذيرات. لا يتم تخفيف الشروط لزيادة النتائج.</div>`:`<h2>نتائج تحتاج مراجعة (${warn.length})</h2>${cards(warn)}`}`;
 }
 
 pages.scanner = () => {
@@ -2644,7 +2659,7 @@ pages.scanner = () => {
     <button class="p" data-a="scansingle">فحص العملة</button>
     <div id="sc-single">${singleBox}</div>
   </div>
-  <div class="card"><div class="row"><b>ماسح السوق (بحث صفقة محددة أو الكل · حتى 100 عملة)</b><span class="mut" style="font-size:12px">يضبط تلقائياً ويسمح بالتعديل اليدوي</span></div>
+  <div class="card"><div class="row"><b>ماسح السوق (بحث صفقة محددة أو الكل · جميع العملات المؤهلة أو نطاق مخصص)</b><span class="mut" style="font-size:12px">يضبط تلقائياً ويسمح بالتعديل اليدوي</span></div>
   ${seg([['scalping', 'مضاربة سريعة (Scalping)'], ['swing', 'متوسط المدى (Swing)'], ['position', 'مدى طويل (Long-Term)'], ['bounce', 'ارتداد تشبع بيعي']], c.style, 'scpre')}
   <div style="margin:10px 0;padding:10px;border:1px solid var(--bd);border-radius:10px">
     <b>وضع المسح الشامل</b>
@@ -2656,11 +2671,11 @@ pages.scanner = () => {
     <label>الاتجاه<select data-sc="side">${o(['both', 'long', 'short'], c.side, SIDE)}</select></label>
     <label>فريم الدخول (قابل للتعديل)<select data-sc="iv">${o(ALL_TFS, c.iv)}</select></label>
     <label>فريم الدعوم والمقاومات (قابل للتعديل)<select data-sc="htf">${o(ALL_TFS, c.htf || '4h')}</select></label>
-    <label>عدد العملات الرائجة<select data-sc="n">${o([30, 60, 100], c.n)}</select></label>
+    <label>نطاق البحث<select data-sc="n">${o([0,100,250,500,1000,1500,2000], c.n,{0:"جميع العملات المؤهلة",100:"100",250:"250",500:"500",1000:"1000",1500:"1500",2000:"2000"})}</select></label>
     <label>نوع المتوسط<select data-sc="ma">${o(['ema', 'sma'], c.ma, { ema: 'EMA', sma: 'SMA' })}</select></label>
   </div>
   <div style="margin:10px 0;padding-top:8px;border-top:1px dashed var(--bd)">
-    <b>تفعيل أو إقفال الشروط بمرونة:</b>
+    <label class="ck"><input type="checkbox" data-sc="strictScan" ${c.strictScan!==false?'checked':''}>عرض الفرص المكتملة فقط (إخفاء التحذيرات والفرص غير المؤكدة)</label><b>تفعيل أو إقفال الشروط بمرونة:</b>
     <div class="grid" style="margin-top:6px">
       ${ckToggle('use50', `شرط المتوسط 50 (${up})`)}
       ${ckCond('c50', `تأكيد السعر ${up} MA50`)}
@@ -2842,13 +2857,14 @@ Object.assign(act, {
     if (box) box.innerHTML = '';
     const u = await loadUniverse();
     if (!u) { ui.sc.busy = 0; if (prog) prog.textContent = 'تعذر تحميل قائمة العملات. قد تكون واجهة Binance محجوبة.'; return; }
-    let list;
+    let list, available=1;
     if (qSymRaw) {
       const found = u.rows.find((x) => x.s === qSymRaw);
       list = [found || { s: qSymRaw, p: ui.prices[qSymRaw] || 0, c: NaN, v: null }];
     } else {
-      list = u.rows.filter((x) => x.v >= (c.mv || 0) * 1e6).sort((a, b) => b.v - a.v).slice(0, c.n || 100);
+      const pool = [...new Map(u.rows.filter(x=>x.v >= (c.mv || 0)*1e6).map(x=>[x.s,x])).values()].sort((a,b)=>b.v-a.v); available=pool.length; list=+c.n>0?pool.slice(0,+c.n):pool;
     }
+    if(!["Binance Futures","Binance Spot","Binance Vision"].includes(u.src)){ui.sc.busy=0;if(prog)prog.textContent="مصدر الشموع غير مدعوم للمسح: "+u.src;return;}
     c.marketSource=u.src;
     const rawItems = await scanSyms(list, c.iv, (d, t) => { if (prog) prog.textContent = `تحميل وتحليل الشموع ${d} من ${t} على ${c.iv}...`; }, c);
     const htfIv = c.htf || '4h', mode = ['old','new','hybrid'].includes(c.scanMode) ? c.scanMode : 'hybrid';
@@ -2868,7 +2884,7 @@ Object.assign(act, {
     }};
     await Promise.all(Array.from({length:Math.min(6,rawItems.length||1)},worker));
     const visibleItems = items.filter(Boolean);
-    ui.sc.res = { t: Date.now(), src: u.src, c, mode, qSym: qSymRaw, total: list.length, got: visibleItems.length, items: visibleItems };
+    ui.sc.res = { t: Date.now(), src: u.src, c, mode, qSym: qSymRaw, total: list.length, got: visibleItems.length, available, htfMissing:visibleItems.filter(x=>!x.htf).length, items: visibleItems };
     ui.sc.busy = 0;
     if (prog) prog.textContent = '';
     if (box) box.innerHTML = scHtml();
