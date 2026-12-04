@@ -143,6 +143,31 @@ html,body,main,#v,#sheet,.card,.cards,.cols,.grid,.gf,.mbar,.seg,.row,.li,.wrap,
 .watch-table{display:grid;gap:8px}.watch-head,.watch-item{display:grid;grid-template-columns:minmax(120px,1.25fr) minmax(90px,.9fr) minmax(72px,.7fr) 86px minmax(150px,1fr);gap:8px;align-items:center}.watch-head{padding:0 10px;color:var(--mut);font-size:11px}.watch-item{padding:10px;border:1px solid var(--bd);border-radius:12px;background:var(--card);min-width:0}.watch-item .coin{display:flex;align-items:center;gap:8px;min-width:0}.watch-item .coin b{display:block}.watch-item .coin small{display:block;color:var(--mut);font-size:11px}.watch-item .spark{width:82px;height:28px}.watch-actions{display:flex;gap:5px;flex-wrap:wrap}.watch-actions button{font-size:11px;padding:5px 7px;min-height:32px}.chart-interactive{position:relative;touch-action:none;user-select:none;-webkit-user-select:none}.chart-interactive svg{display:block;height:220px;overflow:visible;touch-action:none;user-select:none;-webkit-user-select:none}.chart-readout{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:7px 9px;margin:6px 0;border:1px solid var(--bd);border-radius:9px;background:rgba(7,19,36,.48);font-size:12px}.chart-readout b{color:var(--ac)}.idea-report-list{display:grid;gap:8px}.idea-report-row{border:1px solid var(--bd);border-radius:10px;padding:10px;background:var(--card)}
 @media(max-width:620px){.watch-head{display:none}.watch-item{grid-template-columns:minmax(0,1fr) minmax(95px,.9fr);gap:8px}.watch-item .watch-change{grid-column:2;grid-row:2}.watch-item .spark{grid-column:1;grid-row:2;width:100%;max-width:120px}.watch-item .watch-actions{grid-column:1/-1}.watch-item .watch-price{text-align:end}.chart-interactive svg{height:190px}}
 @media(min-width:621px) and (max-width:899px){.watch-head,.watch-item{grid-template-columns:minmax(110px,1.2fr) minmax(85px,.9fr) 78px 70px minmax(125px,1fr)}}
+
+/* Responsive layout: reserve navigation space and keep metric values inside cards. */
+@media (min-width:900px) and (max-width:1199px){
+ body{padding:0 0 84px} nav{left:0;right:0;top:auto;bottom:0;width:auto;flex-direction:row;padding:6px 4px;justify-content:space-around;border-top:1px solid var(--bd)} nav button{flex:1;display:block;text-align:center;padding:4px 0;font-size:11px} nav b{display:block;width:auto} .in,.sbar{flex-wrap:wrap}
+}
+@media(min-width:1200px){body{padding-right:220px} main,#top{width:100%;max-width:100%}}
+.cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr))}
+.scan-results{grid-template-columns:repeat(auto-fill,minmax(min(100%,400px),1fr))}
+.scan-card{min-width:0;max-width:100%;overflow-wrap:break-word;word-break:normal;hyphens:none}
+.scan-card .row{flex-wrap:wrap;min-width:0;gap:6px}
+.scan-card .row>*{min-width:0;max-width:100%;flex-shrink:1!important;word-break:normal;overflow-wrap:break-word;hyphens:none}
+.scan-card .metric{display:grid;grid-template-columns:minmax(0, 42%) minmax(0,1fr);align-items:start;gap:8px;margin:5px 0}
+.scan-card .metric>span{min-width:0;word-break:normal;overflow-wrap:normal;hyphens:none}
+.scan-card .metric>b{min-width:0;text-align:end;overflow-wrap:anywhere;word-break:normal;font-size:inherit}
+.scan-card .spread-metric{display:block;padding:8px 0;border-bottom:1px solid var(--bd)}
+.scan-card .spread-metric>b{display:block;text-align:start;margin-top:4px}
+.scan-card .tag{white-space:normal;overflow-wrap:normal}
+.scan-card:has(details[open]) .st-summary{display:none}
+.scan-card details{margin:8px 0;border-bottom:1px solid var(--bd);padding-bottom:8px}
+.scan-card .scan-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.scan-card .scan-actions button{min-width:0;padding:7px 4px;font-size:12px}
+.scan-card .spread-values{display:flex;flex-wrap:wrap;gap:4px 10px;direction:rtl}
+.scan-card .spread-values span{white-space:normal;min-width:0;max-width:100%}
+@media(max-width:520px){.scan-card .metric{grid-template-columns:minmax(0,44%) minmax(0,1fr)}.scan-card .metric.long-metric{grid-template-columns:minmax(0,1fr)}.scan-card .metric.long-metric>b{text-align:start}}
+
 </style>
 </head>
 <body>
@@ -769,7 +794,7 @@ function streak() {
   if (!days.has(d.toDateString())) d.setDate(d.getDate() - 1);
   while (days.has(d.toDateString())) { n++; d.setDate(d.getDate() - 1); } return n;
 }
-const row = (a, b, k) => `<div class="row"><span class="mut">${a}</span><b class="${k || ''}">${b}</b></div>`;
+const row = (a, b, k) => `<div class="row metric ${/RSI|MACD|Supertrend|الأهداف|TP[0-9]/.test(a)?'long-metric':''}"><span class="mut">${a}</span><b class="${k || ''}">${b}</b></div>`;
 
 function ideaCard(i) {
   const c = calc({ ...i, qty: i.qty || 1, sizeMode: 'qty' }), rb = ideaRBreakdown(i), r = rb.r, open = ui.open === i.id;
@@ -2223,7 +2248,7 @@ async function scanBooks(source){
  try {const url=source==='Binance Futures'?BF+'/fapi/v1/ticker/bookTicker':source==='Binance Spot'?BN+'/api/v3/ticker/bookTicker':source==='Binance Vision'?'https://data-api.binance.vision/api/v3/ticker/bookTicker':null;
  if(!url)return {}; const rows=await tmo(url,10000), out={}; for(const x of rows){const bid=+x.bidPrice,ask=+x.askPrice;if(bid>0&&ask>=bid&&Number.isFinite(ask))out[x.symbol]={bid,ask,pct:100*(ask-bid)/((ask+bid)/2),at:Date.now()};}return out;}catch(e){return {};}
 }
-function spreadHtml(x){const b=x.spread;return row('السبريد',b?`${f(b.pct,4)}% · ${f(b.pct*100,2)} bps · فرق ${Number((b.ask-b.bid).toPrecision(8))} USDT · ${hms(b.at)}`:'السبريد غير متوفر في مصدر البيانات الحالي');}
+function spreadHtml(x){const b=x.spread;return `<div class="row metric spread-metric"><span class="mut">السبريد (لقطة وقت الفحص)</span><b>${b?`<span class="spread-values"><span dir="ltr">${f(b.pct,4)}%</span><span dir="ltr">${f(b.pct*100,2)} bps</span><span>فرق <bdi>${Number((b.ask-b.bid).toPrecision(8))} USDT</bdi></span><span>وقت الجلب <bdi>${hms(b.at)}</bdi></span></span>`:'السبريد غير متوفر في مصدر البيانات الحالي'}</b></div>`;}
 
 async function scanSyms(list, iv, onProg, cfg = {}) {
   const out = []; let i = 0, done = 0;
@@ -2393,11 +2418,11 @@ function collectIdeaQualityWarnings(x, c, v, includeIndicatorWarnings = true) {
   const warnings = [...((x.ev && x.ev.bad) || [])];
   if (!x.ev?.pass && !warnings.length) warnings.push("لا توجد شروط مؤشرات مؤكدة");
   if (!x.spread) warnings.push("السبريد غير متاح للتحقق");
-  if (v.side === "short" && x.a.macd?.hist > 0 || v.side === "long" && x.a.macd?.hist < 0) warnings.push("زخم MACD معاكس للاتجاه المرشح");
+  if (!warnings.some(w=>w.includes("MACD")) && ((v.side === "short" && x.a.macd?.hist > 0) || (v.side === "long" && x.a.macd?.hist < 0))) warnings.push("زخم MACD معاكس للاتجاه المرشح");
   if (tfMinutes(c.htf) <= tfMinutes(c.iv)) warnings.push(`الفريم الأعلى المحدد (${c.htf||'-'}) يجب أن يكون أكبر زمنياً من فريم الفحص (${c.iv||'-'})`);
   if (!v.validLevel) warnings.push('منطقة الدخول الهيكلية غير متاحة أو بعيدة عن السعر (أكثر من 2.5 ATR)؛ الدخول المقترح سوقي احتياطي');
   if (v.validLevel && Math.abs(v.currentPrice-v.en) > 1.5*Math.max(x.a?.atr||0, 1e-12)) warnings.push('سعر الدخول المقترح بعيد عن السعر الحالي (أكثر من 1.5 ATR)');
-  if (!(Number.isFinite(v.rr1) && v.rr1 + 1e-9 >= 1.5)) warnings.push(`العائد إلى المخاطرة أقل من 1:1.5 (الحالي ${f(v.rr1,2)})`);
+  if (!Number.isFinite(v.rr1)) warnings.push("لا يوجد هدف صالح لحساب العائد إلى المخاطرة"); else if (v.rr1 + 1e-9 < 1.5) warnings.push(`العائد إلى المخاطرة أقل من 1:1.5 (الحالي ${f(v.rr1,3)})`);
   if (!x.htf || !x.htf.trend || x.htf.trend === 'unknown') warnings.push('اتجاه الفريم الأعلى غير مؤكد أو بياناته غير متاحة');
   else if ((v.side==='long' && x.htf.trend!=='up') || (v.side==='short' && x.htf.trend!=='down')) warnings.push(`اتجاه الفريم الأعلى (${x.htfIv||c.htf||'4h'}) لا يتوافق مع اتجاه الفكرة`);
   return [...new Set(warnings.map(x=>String(x).trim()).filter(Boolean))];
@@ -2428,7 +2453,7 @@ function singleCardHtml(x, c) {
       ? `<span class="tag up">شروط المؤشرات مطابقة (${SIDE[v.side]}) ✓</span>`
       : `<span class="tag dn">لا توجد فرصة دخول مطابقة حالياً (${x.ev.ok.length}/${totalConds} شروط)</span>`;
   const chgPart = isFinite(x.c) ? ` <span class="${cls(x.c)}">${sg(x.c)}${f(x.c, 1)}%</span>` : '';
-  return `<div class="card idea ${x.ev.pass ? (v.m > 0 ? 'up' : 'dn') : 'ac'}">
+  return `<div class="card idea scan-card ${x.ev.pass ? (v.m > 0 ? 'up' : 'dn') : 'ac'}">
     <div class="row"><b>${esc(x.s)} · ${SIDE[v.side]} (${c.iv})</b><b class="num">${f(a.p, 6)}${chgPart}</b></div>
     <div style="margin-top:8px">${verdict} <span class="mut" style="font-size:12px">· ${fmtDateTime(x.t)}</span></div>
     <div class="mut" style="margin-top:6px">طريقة الدخول: <b>${esc(v.entryMode)}</b> · ${esc(v.entryReason)}</div>
@@ -2449,7 +2474,7 @@ function singleCardHtml(x, c) {
 function scCard(x, c) {
   const a = x.a, v = scLevels(x, c, x.ev && x.ev.side);
   const chgPart = isFinite(x.c) ? ` <span class="${cls(x.c)}">${sg(x.c)}${f(x.c, 1)}%</span>` : '';
-  return `<div class="card idea ${v.m > 0 ? 'up' : 'dn'}"><div class="row"><b>${esc(x.s)} · ${SIDE[v.side]}</b><b class="num">${f(a.p, 6)}${chgPart}</b></div>
+  return `<div class="card idea scan-card ${v.m > 0 ? 'up' : 'dn'}"><div class="row"><b>${esc(x.s)} · ${SIDE[v.side]}</b><b class="num">${f(a.p, 6)}${chgPart}</b></div>
   ${htfWarningHtml(x, v.side)}
   ${spreadHtml(x)}${indHtml(a, c.ma)}
   <div style="margin-top:8px">${x.ev.ok.map((t) => `<span class="tag up">${t}</span>`).join(' ')} ${x.ev.bad.map((t) => `<span class="tag dn">${t}</span>`).join(' ')}</div>
@@ -2476,8 +2501,8 @@ function scHtml() {
   ui.sc.map = ui.sc.map || {}; [...hit,...warn].forEach(x=>{ui.sc.map[x.s]=x;});
   const filterNote = r.qSym ? ` · بحث مخصص عن: <b>${esc(r.qSym)}</b>` : ` · نطاق المسح: حتى ${r.total} عملة` ;
   const modeNote = `الوضع: <b>${scanModeLabel(r.mode)}</b>`;
-  const cards = arr => arr.length ? `<div class="cards">${arr.map(x=>`<div class="card idea ${x.qualityCount?'ac':(x.ev.side==='long'?'up':'dn')}"><div class="row"><b>${esc(x.s)} · ${SIDE[x.ev.side]}</b><b class="num">${f(x.a.p,6)}</b></div><div class="mut">مصدر الشموع: ${esc(x.marketSource || klineSourceLabel(x.s))}</div><div class="row"><span class="tag">${r.c.iv} · ${scanModeLabel(r.mode)}</span><span class="tag ${x.qualityCount?'warn':'up'}">${x.qualityCount?`${x.qualityCount} تحذير`:'بلا تحذيرات جودة'}</span><span class="tag">مؤشرات ${x.indicatorPass?'اجتاز':'لم يجتز'}</span></div>${htfWarningHtml(x,x.ev.side)}${spreadHtml(x)}<details><summary>المؤشرات والشروط</summary>${indHtml(x.a,r.c.ma)}${x.ev.bad.map(w=>`<div class="dn">${esc(w)}</div>`).join('')}</details><div style="margin-top:8px">${row('الدخول المقترح',f(x.levels.en,6))}${row('الوقف الهيكلي',f(x.levels.st,6))}${targetRows(x.levels)}${row('مسافة الوقف / الرافعة النظرية',f(x.levels.stopPct,2)+'% · '+(x.levels.maxSafeLev==null?'-':x.levels.maxSafeLev+'x'))}${row('Supertrend',x.a.supertrend?`${x.a.supertrend.direction==='up'?'صاعد':'هابط'} · ${f(x.a.supertrend.value,6)} · ${x.a.supertrend.flipped?'انقلاب حديث':'لا انقلاب حديث'}`:'غير متاح')}${row('المنطقة الهيكلية',x.levels.validLevel?'متاحة':'غير متاحة / بعيدة')}</div>${x.qualityWarnings.length?`<div class="err" style="margin-top:7px">${x.qualityWarnings.map((w,i)=>`${i+1}. ${esc(w)}`).join('<br>')}</div>`:'<div class="up">لا توجد تحذيرات مسجلة؛ ليس تأكيد دخول</div>'}<div class="row" style="margin-top:9px"><button class="s" data-a="scidea2" data-s="${esc(x.s)}">＋ إلى الأفكار</button><button class="s" data-a="sctrade" data-s="${esc(x.s)}">＋ إلى الصفقات</button><button class="s" data-a="wchart" data-s="${esc(x.s)}">الشارت</button></div></div>`).join('')}</div>` : '<div class="card mut">لا توجد نتائج في هذه المجموعة.</div>';
-  return `<div class="mut" style="font-size:12px">فُحصت ${r.got} من ${r.total} عملة · ${modeNote} · ${esc(STYLE_LABEL[r.c.style]||r.c.style)} · ${r.c.iv}/${r.c.htf||'4h'} · ${SIDE[r.c.side]} · ${hms(r.t)} · المصدر ${esc(r.src)}${filterNote}</div><div class="grid g3"><div class="card"><b>${candidates.length}</b><div class="mut">نتائج مؤهلة</div></div><div class="card"><b>${hit.length}</b><div class="mut">بلا تحذيرات جودة</div></div><div class="card"><b>${warn.length}</b><div class="mut">تحتاج مراجعة</div></div></div><h2>نتائج اجتازت تقييم الجودة (${hit.length})</h2>${cards(hit)}<h2>نتائج مع تحذيرات الجودة (${warn.length})</h2>${cards(warn)}`;
+  const cards = arr => arr.length ? `<div class="cards scan-results">${arr.map(x=>`<div class="card idea scan-card ${x.qualityCount?'ac':(x.ev.side==='long'?'up':'dn')}"><div class="row"><b>${esc(x.s)} · ${SIDE[x.ev.side]}</b><b class="num">${f(x.a.p,6)}</b></div><div class="mut">مصدر الشموع: ${esc(x.marketSource || klineSourceLabel(x.s))}</div><div class="row"><span class="tag">${r.c.iv} · ${scanModeLabel(r.mode)}</span><span class="tag ${x.qualityCount?'warn':'up'}">${x.qualityCount?`${x.qualityCount} تحذير`:'بلا تحذيرات جودة'}</span><span class="tag">مؤشرات ${x.indicatorPass?'اجتاز':'لم يجتز'}</span></div>${htfWarningHtml(x,x.ev.side)}${spreadHtml(x)}<details><summary>المؤشرات والشروط</summary>${indHtml(x.a,r.c.ma)}${x.ev.ok.map(w=>`<div class="up">✓ ${esc(w)}</div>`).join('')}</details><div style="margin-top:8px">${row('الدخول المقترح',f(x.levels.en,6))}${row('الوقف الهيكلي',f(x.levels.st,6))}${targetRows(x.levels)}${row('مسافة الوقف / حد حسابي غير مضمون',f(x.levels.stopPct,2)+'% · '+(!x.levels.validRisk?'غير متاح لخطة غير مكتملة':x.levels.maxSafeLev==null?'-':x.levels.maxSafeLev+'x (نظري فقط)'))}<div class="st-summary">${row('Supertrend (ملخص)',x.a.supertrend?`${x.a.supertrend.direction==='up'?'صاعد':'هابط'} · ${f(x.a.supertrend.value,6)} · ${x.a.supertrend.flipped?'انقلاب حديث':'لا انقلاب حديث'}`:'غير متاح')}</div>${row('المنطقة الهيكلية',x.levels.validLevel?'متاحة؛ ليست تأكيد دخول':'غير متاحة / بعيدة')}</div>${x.qualityWarnings.length?`<div class="err" style="margin-top:7px">${x.qualityWarnings.map((w,i)=>`${i+1}. ${esc(w)}`).join('<br>')}</div>`:'<div class="up">لا توجد تحذيرات مسجلة؛ ليس تأكيد دخول</div>'}<div class="row scan-actions" style="margin-top:9px"><button class="s" data-a="scidea2" data-s="${esc(x.s)}">＋ إلى الأفكار</button><button class="s" data-a="sctrade" data-s="${esc(x.s)}">＋ إلى الصفقات</button><button class="s" data-a="wchart" data-s="${esc(x.s)}">الشارت</button></div></div>`).join('')}</div>` : '<div class="card mut">لا توجد نتائج في هذه المجموعة.</div>';
+  return `<div class="mut" style="font-size:12px">فُحصت ${r.got} من ${r.total} عملة · ${modeNote} · ${esc(STYLE_LABEL[r.c.style]||r.c.style)} · ${r.c.iv}/${r.c.htf||'4h'} · ${SIDE[r.c.side]} · ${hms(r.t)} · المصدر ${esc(r.src)}${filterNote}</div><div class="grid g3"><div class="card"><b>${candidates.length}</b><div class="mut">نتائج مؤهلة</div></div><div class="card"><b>${hit.length}</b><div class="mut">بلا تحذيرات جودة</div></div><div class="card"><b>${warn.length}</b><div class="mut">تحتاج مراجعة</div></div></div><h2>نتائج بلا تحذيرات مسجلة (${hit.length})</h2>${cards(hit)}<h2>نتائج مع تحذيرات الجودة (${warn.length})</h2>${cards(warn)}`;
 }
 
 pages.scanner = () => {
