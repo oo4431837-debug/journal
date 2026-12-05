@@ -466,11 +466,35 @@ function compressImageToDataUrl(file, maxW = 1280, maxH = 1280, quality = 0.78) 
   });
 }
 
+function backupDB(key, value) {
+  return new Promise((resolve,reject)=>{
+    const req=indexedDB.open('tic_recovery_v12',1);
+    req.onupgradeneeded=()=>req.result.createObjectStore('copies');
+    req.onerror=()=>reject(req.error); req.onblocked=()=>reject(new Error('أغلق النوافذ الأخرى ثم حاول مجدداً'));
+    req.onsuccess=()=>{const db=req.result, tx=db.transaction('copies',value===undefined?'readonly':'readwrite'), store=tx.objectStore('copies');
+      const op=value===undefined?store.get(key):store.put(value,key);
+      tx.oncomplete=()=>{db.close();resolve(op.result)}; tx.onabort=tx.onerror=()=>{db.close();reject(tx.error||op.error)};
+    };
+  });
+}
+async function writeImportedState(raw) {
+  try {localStorage.setItem('tic_s',raw);return;} catch(e){if(e.name!=='QuotaExceededError')throw e;}
+  for(const key of ['tic_snaps','tic_before_file_import']) {
+    const old=localStorage.getItem(key); if(old!==null){await backupDB('legacy_'+key,old);localStorage.removeItem(key);}
+  }
+  try{localStorage.setItem('tic_s',raw);}catch(e){throw new Error('البيانات المدمجة أكبر من سعة التخزين الحالية؛ لم يتم اعتماد الدمج. النسخة السابقة محفوظة.');}
+}
+function chooseImportMode(summary) {
+ return new Promise(resolve=>{const d=document.createElement('dialog');d.style.cssText='background:#102238;color:#fff;border:1px solid #4778a5;border-radius:14px;padding:20px;max-width:90vw';
+ const t=document.createElement('p');t.style.whiteSpace='pre-line';t.textContent=summary;d.append(t);
+ let result=null; for(const [label,val] of [['دمج البيانات','merge'],['استبدال البيانات','replace'],['إلغاء الاستيراد',null]]){const b=document.createElement('button');b.textContent=label;b.style.margin='5px';b.onclick=()=>{result=val;d.close()};d.append(b);}
+ d.onclose=()=>{d.remove();resolve(result)};document.body.append(d);d.showModal();});
+}
 function saveSnapshot(reason = 'auto') {
   try {
     const snaps = JSON.parse(localStorage.getItem('tic_snaps') || '[]');
     snaps.unshift({ id: 'sn_' + Date.now(), reason, at: Date.now(), payload: JSON.stringify(S) });
-    localStorage.setItem('tic_snaps', JSON.stringify(snaps.slice(0, 15)));
+    localStorage.setItem('tic_snaps', JSON.stringify(snaps.slice(0, 3)));
   } catch (e) {}
 }
 
@@ -949,7 +973,7 @@ const views = {
     const growthPct = growthBase > 0 ? (cap.netAll / growthBase) * 100 : 0;
     const oi = (t) => `<div class="oi"><div class="row"><b>${esc(t.symbol)} <span class="tag ${t.side === 'long' ? 'up' : 'dn'}">${SIDE[t.side]}</span>${t.paper ? ' <span class="tag">افتراضي</span>' : ''}</b><span class="mut num">دخول ${f(t.entry, 6)} · وقف ${f(t.stop, 6)}</span></div><div class="live" data-lv="${t.id}">${liveHtml(t)}</div></div>`;
     return `<div class="row"><div><div class="mut">${h < 12 ? 'صباح الخير' : 'مساء الخير'}</div><b class="big">${esc(S.set.name || 'الجنرال الرقمي')}</b></div><div class="av">${esc((S.set.name || 'ج').slice(0, 2).toUpperCase())}</div></div>
-    <div style="height:10px"></div><section class="quick-home"><div class="row"><b>مركز التحكم</b><button class="s" data-a="appupdate" style="font-size:11px;white-space:normal">↻ تحديث المنصة لآخر إصدار · V11</button></div><div class="quick-grid">${[['scanner','⌕','ماسح الفرص'],['ideas','✦','الأفكار'],['watch','☆','المتابعة'],['charts','▥','الشارت'],['trades','▤','يوميات الصفقات'],['paper','▣','التجريبية'],['ideaperf','◫','أداء الأفكار'],['alerts','♧','التنبيهات'],['guard','⛨','إدارة المخاطر']].map(x=>`<button class="s quick-tile" data-a="open" data-k="${x[0]}"><b>${x[1]}</b><span>${x[2]}</span></button>`).join('')}</div></section>${mktBar()}<div class="cols"><div>
+    <div style="height:10px"></div><section class="quick-home"><div class="row"><b>مركز التحكم</b><button class="s" data-a="appupdate" style="font-size:11px;white-space:normal">↻ تحديث المنصة لآخر إصدار · V12</button></div><div class="quick-grid">${[['scanner','⌕','ماسح الفرص'],['ideas','✦','الأفكار'],['watch','☆','المتابعة'],['charts','▥','الشارت'],['trades','▤','يوميات الصفقات'],['paper','▣','التجريبية'],['ideaperf','◫','أداء الأفكار'],['alerts','♧','التنبيهات'],['guard','⛨','إدارة المخاطر']].map(x=>`<button class="s quick-tile" data-a="open" data-k="${x[0]}"><b>${x[1]}</b><span>${x[2]}</span></button>`).join('')}</div></section>${mktBar()}<div class="cols"><div>
     <div class="card"><div class="row"><b>الصفقات المفتوحة <span class="mut num">(${opens.length})</span></b><span><span class="mut">العائم </span><span id="lv-total">${totalHtml()}</span></span></div>${opens.length ? opens.map(oi).join('') : '<div class="mut" style="margin-top:6px">لا صفقات مفتوحة.</div>'}</div>
     ${marketBlock()}
     </div><div>
@@ -1290,18 +1314,17 @@ const act = {
         const v = JSON.parse((await file.text()).replace(/^\uFEFF/, ''));
         validateBackupFile(v);
         const summary = `الملف: ${file.name}\nالصفقات: ${v.trades?.length ?? 0}\nالأفكار: ${v.ideas?.length ?? 0}\nالمتابعة: ${v.watch?.length ?? 0}`;
-        if (!confirm(summary + '\nهل تريد استيراد النسخة؟')) return;
-        const replace = confirm('موافق: استبدال البيانات بالكامل.\nإلغاء: الدمج مع البيانات الحالية دون حذف السجلات الأخرى.');
-        if (!confirm(replace ? 'تأكيد الاستبدال الكامل؟' : 'تأكيد الدمج؟')) return;
-        previous = JSON.stringify(S);
-        // Require a durable recovery copy before changing state.
-        localStorage.setItem('tic_before_file_import', previous);
+        const mode=await chooseImportMode(summary); if(!mode)return;
+        const replace=mode==='replace';
+        if (replace && !confirm('تأكيد الاستبدال الكامل؟')) return;
+        previous=JSON.stringify(S);
+        await backupDB('before_import',previous);
         if (replace) {
           S = { ...S, ...v, trades: v.trades || [], ideas: v.ideas || [], watch: v.watch || [], alerts: v.alerts || [], cap: v.cap || [], pins: v.pins || [], set: {...S.set, ...v.set}, guard: {...(v.guard || {})} };
         } else {
           mergeStateData(v, false);
         }
-        localStorage.setItem('tic_s', JSON.stringify(S));
+        await writeImportedState(JSON.stringify(S));
         persist(); applyTheme(); applyBg(); render(); notify('تم استيراد الملف بنجاح');
       } catch (e) {
         if (previous !== null) { S = JSON.parse(previous); try { localStorage.setItem('tic_s', previous); } catch (_) {} }
@@ -1311,8 +1334,8 @@ const act = {
     };
     input.click();
   },
-  restorefilebackup() {
-    try { const raw = localStorage.getItem('tic_before_file_import'); if (!raw || !confirm('استرجاع البيانات السابقة لآخر استيراد من ملف؟')) return; const v = JSON.parse(raw); validateBackupFile(v); localStorage.setItem('tic_s', raw); S = v; persist(); applyTheme(); applyBg(); render(); notify('تم استرجاع البيانات'); } catch(e) { notify('تعذر الاسترجاع: '+e.message); }
+  async restorefilebackup() {
+    try { const raw = await backupDB('before_import') || localStorage.getItem('tic_before_file_import'); if (!raw || !confirm('استرجاع البيانات السابقة لآخر استيراد من ملف؟')) return; const v = JSON.parse(raw); validateBackupFile(v); await writeImportedState(raw); S = v; persist(); applyTheme(); applyBg(); render(); notify('تم استرجاع البيانات'); } catch(e) { notify('تعذر الاسترجاع: '+e.message); }
   },
   import() {
     const err = $('#bk-err'); if (err) err.textContent = '';
@@ -1325,9 +1348,9 @@ const act = {
       if (err) err.textContent = 'نص غير صالح: تأكد من لصق JSON صحيح';
     }
   },
-  restoresnap() {
+  async restoresnap() {
     try {
-      const snaps = JSON.parse(localStorage.getItem('tic_snaps') || '[]');
+      const snaps = JSON.parse(localStorage.getItem('tic_snaps') || await backupDB('legacy_tic_snaps') || '[]');
       if (!snaps.length) return;
       const prev = JSON.parse(snaps[0].payload);
       S = Object.assign({ trades: [], ideas: [], set: S.set }, prev);
@@ -2203,6 +2226,14 @@ function mState() {
   if (n<2) return null;
   return sc >= 2 ? ['up', 'إيجابي', rs] : sc <= -2 ? ['dn', 'سلبي', rs] : ['warn', 'محايد', rs];
 }
+function fearDial(value){
+ const valid=value!==null&&value!==undefined&&Number.isFinite(Number(value))&&Number(value)>=0&&Number(value)<=100;
+ const point=(v,r)=>[100+r*Math.cos(Math.PI*(1-v/100)),100-r*Math.sin(Math.PI*(1-v/100))];
+ const colors=['#e34b55','#f58b42','#e8c84b','#a3ce56','#35bd83'];
+ const arcs=colors.map((c,i)=>{const a=point(i*20+1,79),b=point((i+1)*20-1,79);return `<path d="M ${a.join(' ')} A 79 79 0 0 1 ${b.join(' ')}" stroke="${c}" stroke-width="15" fill="none" stroke-linecap="round"/>`}).join('');
+ const p=point(valid?Number(value):50,65);
+ return `<svg viewBox="0 0 200 128" style="width:100%;max-width:220px;display:block;margin:8px auto" role="img" aria-label="مؤشر الخوف والطمع" dir="ltr">${arcs}${valid?`<path d="M 100 100 L ${p.join(' ')}" stroke="#e5edf8" stroke-width="4" stroke-linecap="round"/><circle cx="100" cy="100" r="6" fill="#e5edf8"/>`:''}<text x="12" y="120" fill="currentColor" font-size="11">0</text><text x="188" y="120" text-anchor="end" fill="currentColor" font-size="11">100</text><text x="100" y="77" text-anchor="middle" fill="currentColor" font-size="19" font-weight="bold">${valid?Number(value):'—'}</text></svg>`;
+}
 function mbarInner() {
  const g=ui.gl||{},u=ui.uni,ms=mState(), age=(t,limit)=>!t?'وقت المصدر غير متاح':fmtDateTime(t)+(Date.now()-t>limit?' · بيانات قديمة':''), pct=v=>v==null?'—':`<span class="${cls(v)}">${sg(v)}${f(v,2)}%</span>`, cell=(title,value,sub)=>`<div class="mb"><span class="mut">${title}</span><b class="big num">${value}</b><span class="mut sub">${sub}</span></div>`;
  const coin=s=>{const x=u?.rows?.find(x=>x.s===s);return cell(s,x?f(x.p,2)+' $':'—',x?pct(x.c)+' · '+esc(u.src):'غير متاح')};
@@ -2212,8 +2243,8 @@ function mbarInner() {
  +cell('حجم التداول العالمي 24س',g.vol!=null?bfmt(g.vol)+' $':'—',esc(g.src||'غير متاح'))
  +cell('هيمنة BTC',g.btcD!=null?f(g.btcD,1)+'%':'—',esc(g.src||'غير متاح'))
  +cell('اتساع السوق',u?.br!=null?f(u.br,1)+'% صاعدة':'—',u?esc(u.src)+' · حجم يومي فوق مليون $<br>'+age(u.t,180000):'غير متاح')
- +cell('الخوف والطمع · Alternative.me',g.fng!=null?g.fng+' / 100':'—',(g.fng!=null?esc(FNG[g.fngL]||g.fngL||''):'')+`<div class="fg" dir="ltr"><i style="left:${Math.max(0,Math.min(97,g.fng||0))}%"></i></div>`+'تاريخ قراءة المصدر: '+age(g.fSourceAt,36*3600000)+'<br>وقت الجلب: '+age(g.ft,36*3600000))
- +cell('الخوف والطمع · CoinMarketCap',g.cmcFng!=null?g.cmcFng+' / 100':'—',(g.cmcFng!=null?esc(FNG[g.cmcLabel]||g.cmcLabel||'')+`<div class="fg" dir="ltr"><i style="left:${Math.max(0,Math.min(97,g.cmcFng))}%"></i></div>`+'وقت المصدر: '+age(g.cmcSourceAt,30*60000)+'<br>وقت الجلب: '+age(g.cmcFetched,30*60000):'لم تصل قراءة بعد')+(g.cmcError?'<br>تعذر الاتصال؛ آخر قراءة إن وجدت':'')+'<br><a href="https://coinmarketcap.com/charts/fear-and-greed-index/" target="_blank" rel="noopener noreferrer">عرض المؤشر لدى المصدر ↗</a>')
+ +cell('الخوف والطمع · Alternative.me',g.fng!=null?g.fng+' / 100':'—',(g.fng!=null?esc(FNG[g.fngL]||g.fngL||''):'')+fearDial(g.fng)+'تاريخ قراءة المصدر: '+age(g.fSourceAt,36*3600000)+'<br>وقت الجلب: '+age(g.ft,36*3600000))
+ +cell('الخوف والطمع · CoinMarketCap',g.cmcFng!=null?g.cmcFng+' / 100':'—',(g.cmcFng!=null?esc(FNG[g.cmcLabel]||g.cmcLabel||'')+fearDial(g.cmcFng)+'وقت المصدر: '+age(g.cmcSourceAt,30*60000)+'<br>وقت الجلب: '+age(g.cmcFetched,30*60000):fearDial(null)+'لم تصل قراءة بعد')+(g.cmcError?'<br>تعذر الاتصال؛ آخر قراءة إن وجدت':'')+'<br><a href="https://coinmarketcap.com/charts/fear-and-greed-index/" target="_blank" rel="noopener noreferrer">عرض المؤشر لدى المصدر ↗</a>')
  +`<div class="note">المؤشران مستقلان ولا يُفترض تطابقهما. حالة السوق تقدير داخلي وليست توصية. الأسعار من لقطة السوق: ${age(u?.t,180000)}</div>`;
 }
 const mktBar = () => (LIVE ? `<div class="mbar" id="mbar">${mbarInner()}</div>` : '');
