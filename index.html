@@ -907,7 +907,9 @@ function recordText(kind, item) {
   const snap = item.snapshot || {};
   const ind = snap.indicators || {};
   const lines = [isIdea ? 'تفاصيل فكرة التداول' : 'تفاصيل الصفقة', `العملة: ${item.symbol||'-'}`, `الاتجاه: ${item.side==='long'?'شراء':item.side==='short'?'بيع':'-'}`, `التاريخ: ${fmtDateTime(item.at||item.openedAt)}`, `الحالة: ${isIdea?(ISTAT[item.status]||item.status):item.status}`, `الدخول: ${item.entry??'-'}`, `السعر الحالي: ${item.cur??'-'}`, `وقف الخسارة: ${item.stop??'-'}`, `الوقف المتحرك: ${item.trailingStop??'-'}`, `الأهداف: ${(item.tps||[]).join('، ')||'-'}`, `الاستراتيجية: ${item.strategy||snap.strategyMode||'-'}`, `الفريم: ${item.tf||snap.entryTf||'-'}`, `الحجم/القيمة: ${item.qty??'-'} / ${item.usd??'-'}`, `النتيجة: ${isIdea?f(ideaR(item),2)+'R':(item.r??'-')}`, `RSI: ${ind.rsi?.value??'-'} (${ind.rsi?.inRange==null?'غير محفوظ':ind.rsi.inRange?'داخل النطاق':'خارج النطاق'})`, `MACD: ${ind.macd?.bias||'-'}`, `Volume: ${ind.volume?.ratio==null?'-':ind.volume.ratio+'x'}`, `HTF: ${ind.htf?.trend||'-'}`, `الشروط المستوفاة: ${(snap.passed||[]).join('، ')||'-'}`, `الشروط الناقصة: ${(snap.failed||[]).join('، ')||'-'}`, `مراجعة الجودة: ${item.qualityApproval?.label||(item.snapshot?.qualityReview?.approvedDespiteWarnings?'تمت الموافقة عليها رغم التحذير':'لا توجد موافقة استثنائية')}`, `تحذيرات وقت الحفظ: ${(item.qualityApproval?.warnings||item.snapshot?.qualityReview?.warnings||[]).join('؛ ')||'-'}`, `سبب/ملاحظات: ${item.reason||item.note||item.notes||'-'}`, 'الأحداث:', ...events.map(e=>`${fmtDateTime(e.at)} | ${e.label||e.type} | ${e.price??'-'}`)];
-  lines.push('وضع المسح: '+(item.scanMode||snap.extra?.scanMode||'-'),'المؤشرات الإضافية وخطة الدخول: '+JSON.stringify({extra:snap.extra||null,plan:snap.entryPlan||null,setup:item.setupEvidence||null,activation:item.activationReview||null}));
+  lines.push('وضع المسح: '+(item.scanMode||snap.extra?.scanMode||'-'));
+  const ex=snap.extra||{};for(const [key,label] of [['adx','ADX'],['diPlus','DI+'],['diMinus','DI-'],['vwap','VWAP'],['atr','ATR']])if(Number.isFinite(ex[key]))lines.push(label+': '+ex[key]);
+  if(item.activationReview?.status)lines.push('مراجعة التفعيل: '+item.activationReview.status);
   if (item.snapshot) lines.push('لقطة البيانات محفوظة ضمن JSON؛ لا توجد صورة شاشة مرفقة تلقائياً.');
   else lines.push('تنبيه: لا توجد لقطة مؤشرات تاريخية محفوظة لهذا السجل.');
   return lines.join('\n');
@@ -2418,7 +2420,7 @@ function indAll(k, stPeriod = 10, stMultiplier = 3, maType = 'ema') {
   const rsi7 = L(rsi(c, 7)), rsi14 = L(rsi(c, 14)), rsi21 = L(rsi(c, 21));
   const trend = (e20 == null || e50 == null) ? 'unknown' : (e20 > e50 ? 'up' : (e20 < e50 ? 'down' : 'flat'));
   return {
-    highVolumeCloses:k.slice(-60).filter(z=>va>0&&z.v>=2*va).sort((a,b)=>b.v-a.v).slice(0,3).map(z=>z.c), ...directionalMetrics(k), phase: marketPhase(k,at), n: c.length, p, e9, e20, e21, trend, e50, e100, e200, s50, s100, s200,
+    highVolumeCloses:k.slice(-60).filter(z=>va>0&&z.v>=2*va).sort((a,b)=>b.v-a.v).slice(0,3).map(z=>z.c), ...directionalMetrics(k), phase: marketPhase(k,at), n: c.length, closeTime:k[n].ct, p, e9, e20, e21, trend, e50, e100, e200, s50, s100, s200,
     distE50Pct, distE100Pct, distE200Pct, distS50Pct, distS100Pct, distS200Pct,
     rsi: rsi14, rsi7, rsi14, rsi21, atr: L(at),
     volr: va > 0 && k.length > 1 ? k[n].v / va : null,
@@ -2614,9 +2616,15 @@ function scannerStructure(k, atrNow) {
   }
   return out;
 }
+function freshScanPrice(x){return x.quote&&Date.now()-x.quote.at<20000&&x.quote.p>0?x.quote.p:null;}
+async function refreshScanQuote(x){
+ const base=x.marketSource==='Binance Futures'?BF+'/fapi/v1/':x.marketSource==='Binance Spot'?BN+'/api/v3/':x.marketSource==='Binance Vision'?'https://data-api.binance.vision/api/v3/':null;
+ if(!base)return;try{const q=await tmo(base+'ticker/price?symbol='+encodeURIComponent(x.s),8000);if(q.symbol!==x.s||!(+q.price>0))throw Error('quote');x.quote={p:+q.price,at:Date.now()};}catch(e){x.quote=null;}
+}
+function scanQuoteText(x){return freshScanPrice(x)==null?'غير متاح حالياً':f(x.quote.p,8)+' · '+hms(x.quote.at);}
 function scLevels(x, c, sideOverride) {
   const effSide = sideOverride || (x.ev && x.ev.side) || (c.side === 'both' ? 'long' : c.side);
-  const m = effSide === 'long' ? 1 : -1, market = x.a.p;
+  const m = effSide === 'long' ? 1 : -1, market = freshScanPrice(x) ?? x.a.p;
   const atrNow = Math.max(x.a.atr || 0, 0);
   const htfAtr = (x.htf && x.htf.atr > 0) ? x.htf.atr : atrNow;
   const buffer = Math.max(atrNow * 0.25, htfAtr * 0.12, market * 0.001);
@@ -2629,7 +2637,7 @@ function scLevels(x, c, sideOverride) {
   if(validLevel){
     en = m>0 ? level + atrNow*0.12 : level - atrNow*0.12;
     st = m>0 ? level-buffer : level+buffer;
-    entryMode='دخول معلّق من منطقة ارتداد';
+    entryMode=m*(market-en)>0?'دخول معلّق من منطقة ارتداد':'مراقبة استعادة المستوى؛ ليست إشارة دخول';
     entryReason=`${m>0?'دعم/قاع هيكلي':'مقاومة/قمة هيكلية'} عند ${f(level,6)} مع هامش 0.12 ATR`;
   } else {
     st = market - m*Math.max(1.8*atrNow,htfAtr*1.1);
@@ -2696,6 +2704,8 @@ function collectIdeaQualityWarnings(x, c, v, includeIndicatorWarnings = true) {
     if(setup.type==='bounce') warnings.push('ارتداد معاكس للاتجاه الأعلى؛ ليس انعكاساً مؤكداً');
   }
   if(!includeIndicatorWarnings){for(const w of (x.ev?.bad||[]))if(/RSI|تمدد|Supertrend/.test(w))warnings.push(w);}
+  if(freshScanPrice(x)==null)warnings.push('السعر اللحظي غير متاح؛ الخطة مرجعية حسب آخر إغلاق');
+  else if(v.validLevel&&v.m*(v.currentPrice-v.en)<=0)warnings.push('السعر تجاوز مستوى الدخول المقترح؛ يلزم تأكيد استعادة المستوى');
   // Pending pullback is not a quality failure.
   if (includeIndicatorWarnings && !x.ev?.pass && !warnings.length) warnings.push("لا توجد شروط مؤشرات مؤكدة");
   if (x.spread && x.spread.pct>0.25) warnings.push("سبريد مرتفع (حد تجريبي 0.25%)");
@@ -2734,14 +2744,14 @@ function targetRows(v){return (v.targets.length?v.targets.map((t,i)=>row('TP'+(i
 function opportunityBrief(x,c,v){
  const warnings=collectIdeaQualityWarnings(x,c,v,c.scanMode!=='new'), z=classifySetup(x,v.side);
  const ready=v.validRisk&&v.validLevel&&!warnings.length&&(c.scanMode==='old'?x.ev.pass:z.confirmed);
- return ['الجنرال الرقمي | '+x.s, (x.marketSource||'غير محدد')+' | '+c.iv+'/'+(c.htf||'4h'),fmtDateTime(x.t),'الاتجاه: '+SIDE[v.side],'الحالة: '+(ready?'مراقبة بلا موانع مسجلة':'تحتاج مراجعة'),'السعر وقت الفحص: '+f(x.a.p,8),'الدخول: '+f(v.en,8),'الوقف: '+f(v.st,8),'الأهداف: '+(v.targets.map(t=>f(t.price,8)+' ('+f(t.r,2)+'R)').join(' / ')||'لا يوجد هدف معتمد'),'نوع الدخول: '+v.entryMode,'السبب: '+v.entryReason,'التحذيرات: '+(warnings.join('؛ ')||'لا توجد تحذيرات مسجلة')].join('\n');
+ return ['الجنرال الرقمي | '+x.s, (x.marketSource||'غير محدد')+' | '+c.iv+'/'+(c.htf||'4h'),fmtDateTime(x.t),'الاتجاه: '+SIDE[v.side],'الحالة: '+(ready?'مراقبة بلا موانع مسجلة':'تحتاج مراجعة'),'السعر اللحظي: '+scanQuoteText(x),'آخر إغلاق '+c.iv+': '+f(x.a.p,8)+' · '+(x.a.closeTime?fmtDateTime(x.a.closeTime):'وقت غير متاح'),'الدخول: '+f(v.en,8),'الوقف: '+f(v.st,8),'الأهداف: '+(v.targets.map(t=>f(t.price,8)+' ('+f(t.r,2)+'R)').join(' / ')||'لا يوجد هدف معتمد'),'نوع الدخول: '+v.entryMode,'السبب: '+v.entryReason,'التحذيرات: '+(warnings.join('؛ ')||'لا توجد تحذيرات مسجلة')].join('\n');
 }
 function singleCardHtml(x,c){
  const a=x.a,v=scLevels(x,c,x.ev.side),z=classifySetup(x,v.side),warnings=collectIdeaQualityWarnings(x,c,v,c.scanMode!=='new');
  const ready=v.validRisk&&v.validLevel&&!warnings.length&&(c.scanMode==='old'?x.ev.pass:z.confirmed), read=liquidityReading(x,v),sym=esc(x.s);
  const metric=(n,val)=>'<div class="opp-metric"><span class="mut">'+n+'</span><b>'+val+'</b></div>';
  const btn=(act,label)=>'<button class="s" data-a="'+act+'" data-s="'+sym+'">'+label+'</button>';
- return `<div class="card idea scan-card ${ready?(v.m>0?'up':'dn'):'ac'} opp-card"><div class="row"><b>${sym} · ${SIDE[v.side]}</b><b>${f(a.p,8)}</b></div><div class="mut">${esc(x.marketSource||'غير محدد')} · ${c.iv}/${c.htf||'4h'} · ${fmtDateTime(x.t)}</div><div class="${ready?'up':'warn'}">${ready?'مراقبة بلا موانع مسجلة':'تحتاج مراجعة — ليست دخولاً مؤكداً'}</div><div class="opp-grid">${metric('الدخول',f(v.en,8))}${metric('الوقف',f(v.st,8))}${metric('مسافة الوقف',f(v.stopPct,2)+'%')}${metric('1R',f(v.s1.riskDollar,2)+' $')}</div>${targetRows({...v,conditionalTargets:[]})}<div class="mut">${esc(v.entryReason)}</div>${row('تأكيد الاستراتيجية',z.confirmed?'مكتمل وفق القواعد':'غير مكتمل',z.confirmed?'up':'warn')}${row('حجم الشمعة / المتوسط',f(a.volr,2)+'x',a.volr<1?'warn':'')}${row('السيولة',esc(read.text),'')}${warnings.length?'<div class="warn">'+esc(warnings[0])+(warnings.length>1?' · '+warnings.length+' تحذيرات':'')+'</div>':''}<div class="row opp-actions">${btn('oppcopy','نسخ ملخص الفرصة')}${btn('wchart','الشارت')}</div><details class="opp-details"><summary>عرض جميع التفاصيل الفنية</summary><div class="opp-full">${setupDetails(x,v.side)}${htfWarningHtml(x,v.side)}${spreadHtml(x)}${liquidityHtml(x,v)}${indHtml(a,c.ma)}${row('الدعم',lvl(x.sup))}${row('المقاومة',lvl(x.res))}${row('ATR',f(a.atr,8))}${row('حجم 24س',bfmt(x.v)+' $')}${targetRows(v)}${row('حجم المركز المقترح',f(v.s1.usd,2)+' $ / '+f(v.s1.qty,6))}${x.ev.ok.map(t=>'<div class="up">✓ '+esc(t)+'</div>').join('')}${x.ev.bad.map(t=>'<div class="warn">✕ '+esc(t)+'</div>').join('')}${warnings.map(t=>'<div class="warn">'+esc(t)+'</div>').join('')}</div>${btn('oppcopyfull','نسخ جميع التفاصيل')}</details><div class="row opp-actions">${v.targets.length?btn('scidea2','＋ إلى الأفكار')+btn('sctrade','＋ إلى الصفقات'):'<span class="warn">الحفظ من الفاحص غير متاح دون هدف صالح</span>'}${btn('liqrefresh','تحديث السيولة')}</div></div>`;
+ return `<div class="card idea scan-card ${ready?(v.m>0?'up':'dn'):'ac'} opp-card"><div class="row"><b>${sym} · ${SIDE[v.side]}</b><b>لحظي: ${scanQuoteText(x)}</b></div><div class="mut">آخر إغلاق ${esc(c.iv)}: ${f(a.p,8)} · ${a.closeTime?fmtDateTime(a.closeTime):'وقت غير متاح'}</div><div class="mut">${esc(x.marketSource||'غير محدد')} · ${c.iv}/${c.htf||'4h'} · ${fmtDateTime(x.t)}</div><div class="${ready?'up':'warn'}">${ready?'مراقبة بلا موانع مسجلة':'تحتاج مراجعة — ليست دخولاً مؤكداً'}</div><div class="opp-grid">${metric('الدخول',f(v.en,8))}${metric('المسافة إلى الدخول',freshScanPrice(x)==null?'غير متاح':f((v.en/x.quote.p-1)*100,2)+'%')}${metric('الوقف',f(v.st,8))}${metric('مسافة الوقف',f(v.stopPct,2)+'%')}${metric('1R',f(v.s1.riskDollar,2)+' $')}</div>${targetRows({...v,conditionalTargets:[]})}<div class="mut">${esc(v.entryReason)}</div>${row('تأكيد الاستراتيجية',z.confirmed?'مكتمل وفق القواعد':'غير مكتمل',z.confirmed?'up':'warn')}${row('حجم الشمعة / المتوسط',f(a.volr,2)+'x',a.volr<1?'warn':'')}${row('السيولة',esc(read.text),'')}${warnings.length?'<div class="warn">'+esc(warnings[0])+(warnings.length>1?' · '+warnings.length+' تحذيرات':'')+'</div>':''}<div class="row opp-actions">${btn('oppcopy','نسخ ملخص الفرصة')}${btn('wchart','الشارت')}</div><details class="opp-details"><summary>عرض جميع التفاصيل الفنية</summary><div class="opp-full">${setupDetails(x,v.side)}${htfWarningHtml(x,v.side)}${spreadHtml(x)}${liquidityHtml(x,v)}${indHtml(a,c.ma)}${row('الدعم',lvl(x.sup))}${row('المقاومة',lvl(x.res))}${row('ATR',f(a.atr,8))}${row('حجم 24س',bfmt(x.v)+' $')}${targetRows(v)}${row('حجم المركز المقترح',f(v.s1.usd,2)+' $ / '+f(v.s1.qty,6))}${x.ev.ok.map(t=>'<div class="up">✓ '+esc(t)+'</div>').join('')}${x.ev.bad.map(t=>'<div class="warn">✕ '+esc(t)+'</div>').join('')}${warnings.map(t=>'<div class="warn">'+esc(t)+'</div>').join('')}</div>${btn('oppcopyfull','نسخ جميع التفاصيل')}</details><div class="row opp-actions">${v.targets.length?btn('scidea2','＋ إلى الأفكار')+btn('sctrade','＋ إلى الصفقات'):'<span class="warn">الحفظ من الفاحص غير متاح دون هدف صالح</span>'}${btn('liqrefresh','تحديث السيولة')}</div></div>`;
 }
 function scCard(x,c){return singleCardHtml(x,c);}
 
@@ -2981,6 +2991,7 @@ Object.assign(act, {
       };
       item.ev = c.scanMode!=='old'&&c.side==='both'?evalSideCond(item,c,chooseSetupSide(item)):evalCond(item,c); item.scanMode=c.scanMode;
       item.cCfg = c;
+      await refreshScanQuote(item);
       item.liquidity=await fetchLiquidity(item);
       ui.sc.single = item;
       ui.sc.map = ui.sc.map || {};
@@ -3030,7 +3041,7 @@ Object.assign(act, {
     await Promise.all(Array.from({length:Math.min(6,rawItems.length||1)},worker));
     const visibleItems = items.filter(Boolean);
     const shortlist=visibleItems.filter(x=>x.eligible).sort((a,b)=>a.qualityCount-b.qualityCount||(b.setup?.evidence||0)-(a.setup?.evidence||0)||b.v-a.v).slice(0,12);
-    for(const x of shortlist){if(prog)prog.textContent='فحص السيولة للمرشحين '+x.s; x.liquidity=await fetchLiquidity(x);Object.assign(x,assessFullScanItem(x,c,mode));}
+    for(const x of shortlist){if(prog)prog.textContent='فحص السيولة للمرشحين '+x.s; await refreshScanQuote(x);x.liquidity=await fetchLiquidity(x);Object.assign(x,assessFullScanItem(x,c,mode));}
 
     ui.sc.res = { t: Date.now(), src: u.src, c, mode, qSym: qSymRaw, total: list.length, got: visibleItems.length, available, universeCount, htfMissing:visibleItems.filter(x=>!x.htf).length, items: visibleItems };
     ui.sc.busy = 0;
@@ -3038,7 +3049,7 @@ Object.assign(act, {
     if (box) box.innerHTML = scHtml();
   },
   async oppcopy(d){const x=ui.sc.map?.[d.s];if(!x)return;const c=x.cCfg||ui.sc.res?.c||scCfg();const txt=opportunityBrief(x,c,scLevels(x,c,x.ev.side));try{await navigator.clipboard.writeText(txt);notify('تم نسخ الملخص');}catch(e){downloadData('opportunity.txt',txt,'text/plain');}},
-  async oppcopyfull(d){const x=ui.sc.map?.[d.s];if(!x)return;const c=x.cCfg||ui.sc.res?.c||scCfg(),v=scLevels(x,c,x.ev.side);const txt=opportunityBrief(x,c,v)+'\n\n'+JSON.stringify({indicators:x.a,higherTimeframe:x.htf,support:x.sup,resistance:x.res,conditions:x.ev,setup:classifySetup(x,v.side),plan:v,liquidity:x.liquidity,spread:x.spread,settings:c},null,2);try{await navigator.clipboard.writeText(txt);notify('تم نسخ التفاصيل');}catch(e){downloadData('opportunity-full.txt',txt,'text/plain');}},
+  async oppcopyfull(d){const x=ui.sc.map?.[d.s];if(!x)return;const c=x.cCfg||ui.sc.res?.c||scCfg(),v=scLevels(x,c,x.ev.side);const tmp=document.createElement('div');tmp.innerHTML=singleCardHtml(x,c);tmp.querySelectorAll('details').forEach(e=>e.open=true);tmp.querySelectorAll('button').forEach(e=>e.remove());tmp.style.cssText='position:fixed;left:-10000px;top:0;width:800px;';document.body.appendChild(tmp);const txt=tmp.innerText.trim();tmp.remove();try{await navigator.clipboard.writeText(txt);notify('تم نسخ التفاصيل');}catch(e){downloadData('opportunity-full.txt',txt,'text/plain');}},
   async liqrefresh(d) {
     const x=ui.sc.map?.[d.s];if(!x||x.liqBusy)return;x.liqBusy=true;try{x.liquidity=await fetchLiquidity(x);if(ui.sc.res?.items.includes(x)){Object.assign(x,assessFullScanItem(x,ui.sc.res.c,ui.sc.res.mode));const box=$('#sc');if(box)box.innerHTML=scHtml();}if(ui.sc.single===x){const box=$('#sc-single');if(box)box.innerHTML=singleCardHtml(x,x.cCfg);}}finally{x.liqBusy=false;}
   },
@@ -3179,6 +3190,8 @@ const sheetTop = (t) => `<div class="sbar"><button class="s back" data-a="cancel
 
 window.addEventListener('beforeunload',()=>{try{sessionStorage.setItem('tradeAppRoute',JSON.stringify(routeSnapshot()));}catch(e){}});
 applyTheme(); render();
+let scanQuoteBusy=false;
+setInterval(async()=>{const x=ui.sc.single,box=$('#sc-single');if(!x||!box||scanQuoteBusy)return;scanQuoteBusy=true;try{await refreshScanQuote(x);if(ui.sc.single!==x||!box.isConnected)return;const opened=[...box.querySelectorAll('details')].map(e=>e.open);box.innerHTML=singleCardHtml(x,x.cCfg);box.querySelectorAll('details').forEach((e,i)=>e.open=!!opened[i]);}finally{scanQuoteBusy=false;}},5000);
 if (LIVE) { tick(true); setInterval(tick, 5000); let quoteBusy=false; setInterval(async()=>{if(quoteBusy)return;quoteBusy=true;try{await refreshRecordPrices();updateLive();}finally{quoteBusy=false;}},10000); }
 </script>
 </body>
