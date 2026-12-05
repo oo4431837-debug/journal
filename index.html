@@ -973,7 +973,7 @@ const views = {
     const growthPct = growthBase > 0 ? (cap.netAll / growthBase) * 100 : 0;
     const oi = (t) => `<div class="oi"><div class="row"><b>${esc(t.symbol)} <span class="tag ${t.side === 'long' ? 'up' : 'dn'}">${SIDE[t.side]}</span>${t.paper ? ' <span class="tag">افتراضي</span>' : ''}</b><span class="mut num">دخول ${f(t.entry, 6)} · وقف ${f(t.stop, 6)}</span></div><div class="live" data-lv="${t.id}">${liveHtml(t)}</div></div>`;
     return `<div class="row"><div><div class="mut">${h < 12 ? 'صباح الخير' : 'مساء الخير'}</div><b class="big">${esc(S.set.name || 'الجنرال الرقمي')}</b></div><div class="av">${esc((S.set.name || 'ج').slice(0, 2).toUpperCase())}</div></div>
-    <div style="height:10px"></div><section class="quick-home"><div class="row"><b>مركز التحكم</b><button class="s" data-a="appupdate" style="font-size:11px;white-space:normal">↻ تحديث المنصة لآخر إصدار · V12</button></div><div class="quick-grid">${[['scanner','⌕','ماسح الفرص'],['ideas','✦','الأفكار'],['watch','☆','المتابعة'],['charts','▥','الشارت'],['trades','▤','يوميات الصفقات'],['paper','▣','التجريبية'],['ideaperf','◫','أداء الأفكار'],['alerts','♧','التنبيهات'],['guard','⛨','إدارة المخاطر']].map(x=>`<button class="s quick-tile" data-a="open" data-k="${x[0]}"><b>${x[1]}</b><span>${x[2]}</span></button>`).join('')}</div></section>${mktBar()}<div class="cols"><div>
+    <div style="height:10px"></div><section class="quick-home"><div class="row"><b>مركز التحكم</b><button class="s" data-a="appupdate" style="font-size:11px;white-space:normal">↻ تحديث المنصة لآخر إصدار · V13</button></div><div class="quick-grid">${[['scanner','⌕','ماسح الفرص'],['ideas','✦','الأفكار'],['watch','☆','المتابعة'],['charts','▥','الشارت'],['trades','▤','يوميات الصفقات'],['paper','▣','التجريبية'],['ideaperf','◫','أداء الأفكار'],['alerts','♧','التنبيهات'],['guard','⛨','إدارة المخاطر']].map(x=>`<button class="s quick-tile" data-a="open" data-k="${x[0]}"><b>${x[1]}</b><span>${x[2]}</span></button>`).join('')}</div></section>${mktBar()}<div class="cols"><div>
     <div class="card"><div class="row"><b>الصفقات المفتوحة <span class="mut num">(${opens.length})</span></b><span><span class="mut">العائم </span><span id="lv-total">${totalHtml()}</span></span></div>${opens.length ? opens.map(oi).join('') : '<div class="mut" style="margin-top:6px">لا صفقات مفتوحة.</div>'}</div>
     ${marketBlock()}
     </div><div>
@@ -1850,19 +1850,21 @@ const hms = (ts) => new Date(ts).toLocaleTimeString('en-GB');
 const sg = (x) => (x > 0 ? '+' : '');
 const stc = (a, b, k) => `<div class="stc"><span>${a}</span><b class="num ${k || ''}">${b}</b></div>`;
 function liveHtml(t) {
-  if (!LIVE) return '<div class="mut">السعر المباشر يعمل عند فتح الصفحة من الرابط العام.</div>';
+  const entryTile=stc('سعر الدخول', f(t.entry, 12));
+  const entryOnly=`<div class="lg">${entryTile}</div>`;
+  if (!LIVE) return entryOnly + '<div class="mut">السعر المباشر يعمل عند فتح الصفحة من الرابط العام.</div>';
   const q=marketQuote(t), p=q?.p, m=q?{t:q.at,src:q.src}:null;
-  if (!marketBase(recordMarket(t))) return `<div class="mut">السوق الأصلي غير محدد؛ المتابعة معلقة. <button class="s" data-a="setquotesource" data-id="${esc(String(t.id))}">تحديد السوق</button> <button class="s" data-a="setallquotesources">تحديد سوق الصفقات القديمة دفعة واحدة</button></div>`;
-  if (!(p > 0)) {const old=marketPrices.get(quoteKey(t));return `<div class="mut">${old?'آخر سعر معروف: '+f(old.p,6)+' · '+hms(old.at):'السعر غير متاح من السوق الأصلي'} · ${esc(recordMarket(t))} · المتابعة معلقة ${quoteErrors.has(recordMarket(t))?' · تعذر الاتصال؛ إعادة المحاولة تلقائياً':''}</div>`;}
+  if (!marketBase(recordMarket(t))) return entryOnly + `<div class="mut">السوق الأصلي غير محدد؛ المتابعة معلقة. <button class="s" data-a="setquotesource" data-id="${esc(String(t.id))}">تحديد السوق</button> <button class="s" data-a="setallquotesources">تحديد سوق الصفقات القديمة دفعة واحدة</button></div>`;
+  if (!(p > 0)) {const old=marketPrices.get(quoteKey(t));return entryOnly + `<div class="mut">${old?'آخر سعر معروف: '+f(old.p,6)+' · '+hms(old.at):'السعر غير متاح من السوق الأصلي'} · ${esc(recordMarket(t))} · المتابعة معلقة ${quoteErrors.has(recordMarket(t))?' · تعذر الاتصال؛ إعادة المحاولة تلقائياً':''}</div>`;}
   const stale = !m || Date.now() - m.t > 20000, meta = `<div class="mut" style="margin-top:6px;font-size:12px">${stale ? '<span class="warn">آخر سعر معروف</span>' : '<span class="up">● مباشر</span>'}${m ? ' · ' + esc(m.src) + ' · ' + hms(m.t) : ''}</div>`;
-  if (t.status !== 'open') { const dist = t.entry > 0 ? ((p - t.entry) / t.entry) * 100 : null; return `<div class="lg">${stc('السعر الحالي', f(p, 6))}${stc('المسافة للدخول', sg(dist) + f(dist, 2) + '%')}</div>` + meta; }
+  if (t.status !== 'open') { const dist = t.entry > 0 ? ((p - t.entry) / t.entry) * 100 : null; return `<div class="lg">${entryTile}${stc('السعر الحالي', f(p, 6))}${stc('المسافة للدخول', sg(dist) + f(dist, 2) + '%')}</div>` + meta; }
   const fl = floatingMetrics(t);
-  if (!fl) return meta;
+  if (!fl) return entryOnly + meta;
   const k = cls(fl.totalPnl), hit = dir(t) > 0 ? p <= t.stop : p >= t.stop;
   if (hit) {
     sendTelegramAlert(formatTradeDetailsAlert('تحذير مخاطرة على الصفقة', t, `السعر الحالي وصل/تجاوز الوقف: <code>${f(p, 6)}</code>`), `tr_warn_stop_${t.id}`);
   }
-  return `<div class="lg">${stc('السعر الحالي', f(p, 6))}${stc('فرق السعر', sg(fl.diff) + f(fl.diff, 6), cls(fl.diff))}${stc('الربح / الخسارة', sg(fl.totalPnl) + f(fl.totalPnl) + ' $', k)}${stc('النسبة %', sg(fl.pct) + f(fl.pct, 2) + '%', k)}${stc('مضاعف R', fl.r != null ? (sg(fl.r) + f(fl.r, 2) + 'R') : '-', k)}</div>` + (hit ? '<div class="err">السعر عند وقف الخسارة أو تجاوزه.</div>' : '') + meta;
+  return `<div class="lg">${entryTile}${stc('السعر الحالي', f(p, 6))}${stc('فرق السعر', sg(fl.diff) + f(fl.diff, 6), cls(fl.diff))}${stc('الربح / الخسارة', sg(fl.totalPnl) + f(fl.totalPnl) + ' $', k)}${stc('النسبة %', sg(fl.pct) + f(fl.pct, 2) + '%', k)}${stc('مضاعف R', fl.r != null ? (sg(fl.r) + f(fl.r, 2) + 'R') : '-', k)}</div>` + (hit ? '<div class="err">السعر عند وقف الخسارة أو تجاوزه.</div>' : '') + meta;
 }
 function totalHtml() {
   const rows = S.trades.filter((t) => t.status === 'open' && !t.paper && currentPriceFor(t) > 0); if (!rows.length) return '<span class="mut">-</span>';
