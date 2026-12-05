@@ -492,12 +492,19 @@ function cleanJsonText(raw) {
   return JSON.parse(repaired);
 }
 
-function mergeStateData(incoming) {
+function validateBackupFile(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v) || !Array.isArray(v.trades) || !Array.isArray(v.ideas)) throw new Error('الملف ليس نسخة احتياطية كاملة للمنصة');
+  for (const k of ['trades','ideas','watch','alerts','cap']) if (k in v && (!Array.isArray(v[k]) || v[k].some(x=>!x || typeof x !== 'object' || Array.isArray(x)))) throw new Error('بيانات غير صالحة: '+k);
+  for (const k of ['trades','ideas','watch','alerts']) if ((v[k]||[]).some(x=>typeof x.symbol!=='string'||!x.symbol.trim())) throw new Error('رمز مفقود: '+k);
+  for (const k of ['set','guard']) if (k in v && (!v[k] || typeof v[k]!=='object' || Array.isArray(v[k]))) throw new Error('إعدادات غير صالحة: '+k);
+  if ('pins' in v && (!Array.isArray(v.pins)||v.pins.some(x=>typeof x!=='string'))) throw new Error('اختصارات غير صالحة');
+}
+function mergeStateData(incoming, commit = true) {
   if (!incoming || typeof incoming !== 'object') throw new Error('صيغة JSON غير صالحة');
   const hasAny = Array.isArray(incoming.trades) || Array.isArray(incoming.ideas) || Array.isArray(incoming.watch) || Array.isArray(incoming.alerts) || Array.isArray(incoming.cap) || incoming.set || incoming.guard;
   if (!hasAny) throw new Error('لا توجد بيانات قابلة للدمج');
 
-  saveSnapshot('before_import_merge');
+  if (commit) saveSnapshot('before_import_merge');
 
   if (Array.isArray(incoming.trades)) {
     const map = new Map((S.trades || []).map((t, idx) => [t.id || ('tr_old_' + idx), t]));
@@ -566,7 +573,8 @@ function mergeStateData(incoming) {
     S.guard = { ...S.guard, ...incoming.guard };
   }
 
-  persist();
+  if (Array.isArray(incoming.pins)) S.pins = [...new Set([...(S.pins || []), ...incoming.pins])];
+  if (commit) persist();
 }
 
 (async () => {
@@ -941,7 +949,7 @@ const views = {
     const growthPct = growthBase > 0 ? (cap.netAll / growthBase) * 100 : 0;
     const oi = (t) => `<div class="oi"><div class="row"><b>${esc(t.symbol)} <span class="tag ${t.side === 'long' ? 'up' : 'dn'}">${SIDE[t.side]}</span>${t.paper ? ' <span class="tag">افتراضي</span>' : ''}</b><span class="mut num">دخول ${f(t.entry, 6)} · وقف ${f(t.stop, 6)}</span></div><div class="live" data-lv="${t.id}">${liveHtml(t)}</div></div>`;
     return `<div class="row"><div><div class="mut">${h < 12 ? 'صباح الخير' : 'مساء الخير'}</div><b class="big">${esc(S.set.name || 'الجنرال الرقمي')}</b></div><div class="av">${esc((S.set.name || 'ج').slice(0, 2).toUpperCase())}</div></div>
-    <div style="height:10px"></div><section class="quick-home"><div class="row"><b>مركز التحكم</b><button class="s" data-a="appupdate" style="font-size:11px;white-space:normal">↻ تحديث المنصة لآخر إصدار · V10</button></div><div class="quick-grid">${[['scanner','⌕','ماسح الفرص'],['ideas','✦','الأفكار'],['watch','☆','المتابعة'],['charts','▥','الشارت'],['trades','▤','يوميات الصفقات'],['paper','▣','التجريبية'],['ideaperf','◫','أداء الأفكار'],['alerts','♧','التنبيهات'],['guard','⛨','إدارة المخاطر']].map(x=>`<button class="s quick-tile" data-a="open" data-k="${x[0]}"><b>${x[1]}</b><span>${x[2]}</span></button>`).join('')}</div></section>${mktBar()}<div class="cols"><div>
+    <div style="height:10px"></div><section class="quick-home"><div class="row"><b>مركز التحكم</b><button class="s" data-a="appupdate" style="font-size:11px;white-space:normal">↻ تحديث المنصة لآخر إصدار · V11</button></div><div class="quick-grid">${[['scanner','⌕','ماسح الفرص'],['ideas','✦','الأفكار'],['watch','☆','المتابعة'],['charts','▥','الشارت'],['trades','▤','يوميات الصفقات'],['paper','▣','التجريبية'],['ideaperf','◫','أداء الأفكار'],['alerts','♧','التنبيهات'],['guard','⛨','إدارة المخاطر']].map(x=>`<button class="s quick-tile" data-a="open" data-k="${x[0]}"><b>${x[1]}</b><span>${x[2]}</span></button>`).join('')}</div></section>${mktBar()}<div class="cols"><div>
     <div class="card"><div class="row"><b>الصفقات المفتوحة <span class="mut num">(${opens.length})</span></b><span><span class="mut">العائم </span><span id="lv-total">${totalHtml()}</span></span></div>${opens.length ? opens.map(oi).join('') : '<div class="mut" style="margin-top:6px">لا صفقات مفتوحة.</div>'}</div>
     ${marketBlock()}
     </div><div>
@@ -983,8 +991,8 @@ const views = {
     <div class="card"><b>الإنجازات</b>${lk('ach', 'الشارات والإنجازات', achievements().filter((a) => a[1]).length + ' من ' + achievements().length)}</div>
     <div class="card"><b>الإشعارات</b>${tg('ideas', 'تنبيهات الأفكار')}${tg('offers', 'العروض')}${tg('community', 'تحديثات المجتمع')}<div class="mut">تُحفظ تفضيلاتك الآن، ويبدأ الإرسال الفعلي عند ربط الخادم.</div></div>
     ${installCard()}<div class="card"><b>الحفظ والدمج والنسخ الاحتياطي</b><div class="mut">${synced ? 'بياناتك محفوظة في حسابك وتظهر على أي جهاز تفتح منه الصفحة.' : 'الاستيراد هنا يدمج فوق بياناتك الحالية بدون حذف القديم، ويحفظ نسخة احتياطية تلقائية.'}</div>
-    <div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="s" data-a="export">تصدير وحفظ نسخة</button><button class="s" data-a="import">دمج من النص</button>${snaps.length ? '<button class="s" data-a="restoresnap">استرجاع آخر نسخة تلقائية</button>' : ''}</div><textarea id="bk" rows="3" placeholder="الصق هنا نص JSON لدمجه فوق بياناتك الحالية (صفقات، أفكار، متابعة...)"></textarea><div class="err" id="bk-err"></div>
-    <button class="s" data-a="reset">${ui.del === 'all' ? 'تأكيد: حذف كل البيانات' : 'حذف كل البيانات'}</button></div><div class="mut">للتنظيم والتعليم وليس نصيحة استثمارية. تداول الكريبتو عالي المخاطر.</div>`;
+    <div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="s" data-a="export">تصدير وحفظ نسخة</button><button class="s" data-a="importfile">📂 استيراد نسخة من ملف</button><input id="backup-file" type="file" accept=".json,application/json" hidden style="display:none"/><button class="s" data-a="import">دمج من النص (اختياري)</button>${snaps.length ? '<button class="s" data-a="restoresnap">استرجاع آخر نسخة تلقائية</button>' : ''}</div><textarea id="bk" rows="3" placeholder="الصق هنا نص JSON لدمجه فوق بياناتك الحالية (صفقات، أفكار، متابعة...)"></textarea><div class="err" id="bk-err"></div>
+    <button class="s" data-a="restorefilebackup">استرجاع ما قبل آخر استيراد ملف</button><button class="s" data-a="reset">${ui.del === 'all' ? 'تأكيد: حذف كل البيانات' : 'حذف كل البيانات'}</button></div><div class="mut">للتنظيم والتعليم وليس نصيحة استثمارية. تداول الكريبتو عالي المخاطر.</div>`;
   },
 };
 
@@ -1267,9 +1275,44 @@ const act = {
   async export() {
     saveSnapshot('manual_export');
     const j = JSON.stringify(S);
-    if ($('#bk')) $('#bk').value = j;
+
     try { const dl = typeof claude !== 'undefined' ? await claude.use('downloads') : null; if (dl) { await dl.save({ filename: 'trading-journal.json', data: j }); notify('تم حفظ النسخة الاحتياطية'); return; } } catch (e) {}
     try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([j], { type: 'application/json' })); a.download = 'trading-journal.json'; document.body.appendChild(a); a.click(); a.remove(); notify('تم تصدير النسخة الاحتياطية'); } catch (e) {}
+  },
+  importfile() {
+    const input = $('#backup-file'); if (!input) return;
+    input.value = '';
+    input.onchange = async () => {
+      const file = input.files?.[0]; if (!file) return;
+      const err = $('#bk-err');
+      let previous = null;
+      try {
+        const v = JSON.parse((await file.text()).replace(/^\uFEFF/, ''));
+        validateBackupFile(v);
+        const summary = `الملف: ${file.name}\nالصفقات: ${v.trades?.length ?? 0}\nالأفكار: ${v.ideas?.length ?? 0}\nالمتابعة: ${v.watch?.length ?? 0}`;
+        if (!confirm(summary + '\nهل تريد استيراد النسخة؟')) return;
+        const replace = confirm('موافق: استبدال البيانات بالكامل.\nإلغاء: الدمج مع البيانات الحالية دون حذف السجلات الأخرى.');
+        if (!confirm(replace ? 'تأكيد الاستبدال الكامل؟' : 'تأكيد الدمج؟')) return;
+        previous = JSON.stringify(S);
+        // Require a durable recovery copy before changing state.
+        localStorage.setItem('tic_before_file_import', previous);
+        if (replace) {
+          S = { ...S, ...v, trades: v.trades || [], ideas: v.ideas || [], watch: v.watch || [], alerts: v.alerts || [], cap: v.cap || [], pins: v.pins || [], set: {...S.set, ...v.set}, guard: {...(v.guard || {})} };
+        } else {
+          mergeStateData(v, false);
+        }
+        localStorage.setItem('tic_s', JSON.stringify(S));
+        persist(); applyTheme(); applyBg(); render(); notify('تم استيراد الملف بنجاح');
+      } catch (e) {
+        if (previous !== null) { S = JSON.parse(previous); try { localStorage.setItem('tic_s', previous); } catch (_) {} }
+        if (err) err.textContent = 'تعذر الاستيراد: ' + (e.message || 'ملف غير صالح');
+        notify('تعذر الاستيراد: ' + (e.message || 'ملف غير صالح'));
+      }
+    };
+    input.click();
+  },
+  restorefilebackup() {
+    try { const raw = localStorage.getItem('tic_before_file_import'); if (!raw || !confirm('استرجاع البيانات السابقة لآخر استيراد من ملف؟')) return; const v = JSON.parse(raw); validateBackupFile(v); localStorage.setItem('tic_s', raw); S = v; persist(); applyTheme(); applyBg(); render(); notify('تم استرجاع البيانات'); } catch(e) { notify('تعذر الاسترجاع: '+e.message); }
   },
   import() {
     const err = $('#bk-err'); if (err) err.textContent = '';
