@@ -198,8 +198,11 @@ const marketPrices = new Map();
 function recordMarket(t){return t?.marketSource||t?.scanConfig?.marketSource||t?.snapshot?.marketSource||null;}
 function marketBase(src){return src==='Binance Futures'?'https://fapi.binance.com/fapi/v1/':src==='Binance Spot'?'https://api.binance.com/api/v3/':src==='Binance Vision'?'https://data-api.binance.vision/api/v3/':null;}
 function marketQuote(t){const src=recordMarket(t), q=marketPrices.get(src+'|'+t.symbol);return q&&Date.now()-q.at<30000?q:null;}
-async function refreshRecordPrices(){const records=[...S.ideas.filter(i=>!CLOSED_I.includes(i.status)),...S.trades.filter(t=>t.status!=='closed')];await Promise.all([...new Set(records.map(recordMarket).filter(Boolean))].map(async src=>{const base=marketBase(src);if(!base)return;try{const rows=await tmo(base+'ticker/price',10000);for(const x of rows)if(+x.price>0)marketPrices.set(src+'|'+x.symbol,{p:+x.price,at:Date.now(),src});}catch(e){}}));}
-async function refreshOne(t){const src=recordMarket(t),base=marketBase(src);if(!base)return;try{const x=await tmo(base+'ticker/price?symbol='+encodeURIComponent(t.symbol),7000);if(x.symbol===t.symbol&&+x.price>0)marketPrices.set(src+'|'+t.symbol,{p:+x.price,at:Date.now(),src});}catch(e){}}
+const quoteErrors=new Map();
+function quoteKey(t){return recordMarket(t)+'|'+t.symbol;}
+function ingestQuotes(src,rows){for(const x of rows)if(x.symbol&&Number.isFinite(+x.price)&&+x.price>0)marketPrices.set(src+'|'+x.symbol,{p:+x.price,at:Date.now(),src});}
+async function refreshRecordPrices(){const records=[...S.ideas.filter(i=>!CLOSED_I.includes(i.status)),...S.trades.filter(t=>t.status!=='closed')];await Promise.all([...new Set(records.map(recordMarket).filter(Boolean))].map(async src=>{const base=marketBase(src);if(!base)return;try{let rows;try{rows=await tmo(base+'ticker/price',8000);}catch(e){rows=await tmo(src==='Binance Futures'?'https://fapi.binance.com/fapi/v2/ticker/price':'https://data-api.binance.vision/api/v3/ticker/price',8000);}if(!Array.isArray(rows))throw Error('invalid response');ingestQuotes(src,rows);quoteErrors.delete(src);}catch(e){quoteErrors.set(src,String(e.message||e));}}));}
+async function refreshOne(t){const src=recordMarket(t),base=marketBase(src);if(!base)return;try{const x=await tmo(base+'ticker/price?symbol='+encodeURIComponent(t.symbol),7000);if(x.symbol===t.symbol&&+x.price>0)ingestQuotes(src,[x]);}catch(e){quoteErrors.set(src,String(e.message||e));}}
 function currentPriceFor(sym) {
   if(typeof sym==='object')return marketQuote(sym)?.p??null;
   const p = (typeof ui !== 'undefined' && ui.prices) ? ui.prices[sym] : null;
@@ -1142,6 +1145,8 @@ $('#bg-file').addEventListener('change', async (e) => {
 });
 
 const act = {
+  async setquotesource(d){const t=S.trades.find(x=>String(x.id)===d.id);if(!t)return;const src=prompt('حدد السوق الأصلي للصفقة: Binance Futures أو Binance Spot','Binance Futures');if(src===null)return;if(!marketBase(src)){notify('مصدر غير صالح');return;}t.marketSource=src;persist();await refreshOne(t);updateLive();},
+  async setallquotesources(){const rows=S.trades.filter(t=>t.status!=='closed'&&!marketBase(recordMarket(t)));if(!rows.length)return;const src=prompt('حدد السوق الأصلي لجميع الصفقات القديمة غير محددة السوق: Binance Futures أو Binance Spot','Binance Futures');if(src===null||!marketBase(src))return;if(!confirm('تأكيد أن جميع الصفقات التالية من نفس السوق: '+rows.map(t=>t.symbol).join('، ')))return;rows.forEach(t=>t.marketSource=src);persist();await refreshRecordPrices();updateLive();},
   tab(d) { ui.tab = d.k; ui.del = null; render(); },
   sub(d) { ui.sub = d.k; render(); }, filter(d) { ui.filter = d.k; render(); },
   add() { openSheet(null); }, cancel() { form = null; $('#sheet').hidden = true; },
@@ -1754,7 +1759,7 @@ async function fetchPrices() {
   for (const i of list) {
     if (!need.size) break;
     try {
-      const m = new Map(PX_SRC[i][2](await tmo(PX_SRC[i][1]))); ok = true; ui.fail[i] = 0; used = used || PX_SRC[i][0];
+      const m = new Map(PX_SRC[i][2](await tmo(PX_SRC[i][1]))); if(marketBase(PX_SRC[i][0])) ingestQuotes(PX_SRC[i][0],[...m].map(([symbol,price])=>({symbol,price}))); ok = true; ui.fail[i] = 0; used = used || PX_SRC[i][0];
       [...need].forEach((s) => { const p = m.get(s); if (p > 0) { ui.prices[s] = p; ui.pmeta[s] = { t: Date.now(), src: PX_SRC[i][0] }; need.delete(s); } });
     } catch (e) { ui.fail[i] = Date.now(); }
   }
@@ -1780,7 +1785,8 @@ const stc = (a, b, k) => `<div class="stc"><span>${a}</span><b class="num ${k ||
 function liveHtml(t) {
   if (!LIVE) return '<div class="mut">السعر المباشر يعمل عند فتح الصفحة من الرابط العام.</div>';
   const q=marketQuote(t), p=q?.p, m=q?{t:q.at,src:q.src}:null;
-  if (!(p > 0)) return `<div class="mut">جارٍ جلب السعر... ${ui.conn.ok || !ui.conn.t ? '' : '<span class="dn">تعذر الاتصال بمصادر الأسعار</span>'}</div>`;
+  if (!marketBase(recordMarket(t))) return `<div class="mut">السوق الأصلي غير محدد؛ المتابعة معلقة. <button class="s" data-a="setquotesource" data-id="${esc(String(t.id))}">تحديد السوق</button> <button class="s" data-a="setallquotesources">تحديد سوق الصفقات القديمة دفعة واحدة</button></div>`;
+  if (!(p > 0)) {const old=marketPrices.get(quoteKey(t));return `<div class="mut">${old?'آخر سعر معروف: '+f(old.p,6)+' · '+hms(old.at):'السعر غير متاح من السوق الأصلي'} · ${esc(recordMarket(t))} · المتابعة معلقة ${quoteErrors.has(recordMarket(t))?' · تعذر الاتصال؛ إعادة المحاولة تلقائياً':''}</div>`;}
   const stale = !m || Date.now() - m.t > 20000, meta = `<div class="mut" style="margin-top:6px;font-size:12px">${stale ? '<span class="warn">آخر سعر معروف</span>' : '<span class="up">● مباشر</span>'}${m ? ' · ' + esc(m.src) + ' · ' + hms(m.t) : ''}</div>`;
   if (t.status !== 'open') { const dist = t.entry > 0 ? ((p - t.entry) / t.entry) * 100 : null; return `<div class="lg">${stc('السعر الحالي', f(p, 6))}${stc('المسافة للدخول', sg(dist) + f(dist, 2) + '%')}</div>` + meta; }
   const fl = floatingMetrics(t);
@@ -3041,7 +3047,7 @@ const sheetTop = (t) => `<div class="sbar"><button class="s back" data-a="cancel
 
 window.addEventListener('beforeunload',()=>{try{sessionStorage.setItem('tradeAppRoute',JSON.stringify(routeSnapshot()));}catch(e){}});
 applyTheme(); render();
-if (LIVE) { tick(true); setInterval(tick, 5000); }
+if (LIVE) { tick(true); setInterval(tick, 5000); let quoteBusy=false; setInterval(async()=>{if(quoteBusy)return;quoteBusy=true;try{await refreshRecordPrices();updateLive();}finally{quoteBusy=false;}},10000); }
 </script>
 </body>
 </html>
