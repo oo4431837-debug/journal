@@ -941,7 +941,7 @@ const views = {
     const growthPct = growthBase > 0 ? (cap.netAll / growthBase) * 100 : 0;
     const oi = (t) => `<div class="oi"><div class="row"><b>${esc(t.symbol)} <span class="tag ${t.side === 'long' ? 'up' : 'dn'}">${SIDE[t.side]}</span>${t.paper ? ' <span class="tag">افتراضي</span>' : ''}</b><span class="mut num">دخول ${f(t.entry, 6)} · وقف ${f(t.stop, 6)}</span></div><div class="live" data-lv="${t.id}">${liveHtml(t)}</div></div>`;
     return `<div class="row"><div><div class="mut">${h < 12 ? 'صباح الخير' : 'مساء الخير'}</div><b class="big">${esc(S.set.name || 'الجنرال الرقمي')}</b></div><div class="av">${esc((S.set.name || 'ج').slice(0, 2).toUpperCase())}</div></div>
-    <div style="height:10px"></div><section class="quick-home"><div class="row"><b>مركز التحكم</b><span class="mut">وصول مباشر</span></div><div class="quick-grid">${[['scanner','⌕','ماسح الفرص'],['ideas','✦','الأفكار'],['watch','☆','المتابعة'],['charts','▥','الشارت'],['trades','▤','يوميات الصفقات'],['paper','▣','التجريبية'],['ideaperf','◫','أداء الأفكار'],['alerts','♧','التنبيهات'],['guard','⛨','إدارة المخاطر']].map(x=>`<button class="s quick-tile" data-a="open" data-k="${x[0]}"><b>${x[1]}</b><span>${x[2]}</span></button>`).join('')}</div></section>${mktBar()}<div class="cols"><div>
+    <div style="height:10px"></div><section class="quick-home"><div class="row"><b>مركز التحكم</b><button class="s" data-a="appupdate" style="font-size:11px;white-space:normal">↻ تحديث المنصة لآخر إصدار · V10</button></div><div class="quick-grid">${[['scanner','⌕','ماسح الفرص'],['ideas','✦','الأفكار'],['watch','☆','المتابعة'],['charts','▥','الشارت'],['trades','▤','يوميات الصفقات'],['paper','▣','التجريبية'],['ideaperf','◫','أداء الأفكار'],['alerts','♧','التنبيهات'],['guard','⛨','إدارة المخاطر']].map(x=>`<button class="s quick-tile" data-a="open" data-k="${x[0]}"><b>${x[1]}</b><span>${x[2]}</span></button>`).join('')}</div></section>${mktBar()}<div class="cols"><div>
     <div class="card"><div class="row"><b>الصفقات المفتوحة <span class="mut num">(${opens.length})</span></b><span><span class="mut">العائم </span><span id="lv-total">${totalHtml()}</span></span></div>${opens.length ? opens.map(oi).join('') : '<div class="mut" style="margin-top:6px">لا صفقات مفتوحة.</div>'}</div>
     ${marketBlock()}
     </div><div>
@@ -2143,6 +2143,12 @@ async function loadGlobal(force) {
     try { const d = (await tmo('https://api.coingecko.com/api/v3/global')).data; n.mc = d.total_market_cap.usd; n.vol = d.total_volume.usd; n.mcChg = d.market_cap_change_percentage_24h_usd; n.btcD = d.market_cap_percentage.btc; n.src = 'CoinGecko'; n.gt = Date.now(); ok = true; }
     catch (e) { try { const d = await tmo('https://api.coinpaprika.com/v1/global'); n.mc = d.market_cap_usd; n.vol = d.volume_24h_usd; n.mcChg = d.market_cap_change_24h; n.btcD = d.bitcoin_dominance_percentage; n.src = 'CoinPaprika'; n.gt = Date.now(); ok = true; } catch (e2) {} }
     try { const d = (await tmo('https://api.alternative.me/fng/?limit=2')).data; n.fng = +d[0].value; n.fngL = d[0].value_classification; n.fngP = d[1] ? +d[1].value : null; n.ft = Date.now(); n.fSourceAt = Number(d[0].timestamp)*1000; n.fNext = n.ft + Number(d[0].time_until_update||0)*1000; ok = true; } catch (e) {}
+    try {
+      const r=await tmo('https://pro-api.coinmarketcap.com/public-api/v3/fear-and-greed/latest',10000), d=r.data;
+      if(String(r.status?.error_code)!=='0'||d?.value==null||!Number.isInteger(Number(d.value))||Number(d.value)<0||Number(d.value)>100) throw new Error('invalid response');
+      n.cmcFng=Number(d.value); n.cmcLabel=String(d.value_classification||''); n.cmcSourceAt=Date.parse(d.update_time)||null; n.cmcFetched=Date.now(); n.cmcError=false; ok=true;
+    } catch(e) { n.cmcError=true; }
+    ui.gl=n;
     if (ok) { ui.gl = n; ui.glF = 0; try { localStorage.setItem('tic_gl', JSON.stringify(n)); } catch (e) {} } else ui.glF = Date.now();
   })().finally(() => { ui.glP = null; paintGlobal(); });
 }
@@ -2164,7 +2170,7 @@ function mbarInner() {
  +cell('هيمنة BTC',g.btcD!=null?f(g.btcD,1)+'%':'—',esc(g.src||'غير متاح'))
  +cell('اتساع السوق',u?.br!=null?f(u.br,1)+'% صاعدة':'—',u?esc(u.src)+' · حجم يومي فوق مليون $<br>'+age(u.t,180000):'غير متاح')
  +cell('الخوف والطمع · Alternative.me',g.fng!=null?g.fng+' / 100':'—',(g.fng!=null?esc(FNG[g.fngL]||g.fngL||''):'')+`<div class="fg" dir="ltr"><i style="left:${Math.max(0,Math.min(97,g.fng||0))}%"></i></div>`+'تاريخ قراءة المصدر: '+age(g.fSourceAt,36*3600000)+'<br>وقت الجلب: '+age(g.ft,36*3600000))
- +cell('الخوف والطمع · CoinMarketCap','—','لا يوجد اتصال API موثق حالياً<br><a href="https://coinmarketcap.com/charts/fear-and-greed-index/" target="_blank" rel="noopener noreferrer">عرض المؤشر لدى المصدر ↗</a>')
+ +cell('الخوف والطمع · CoinMarketCap',g.cmcFng!=null?g.cmcFng+' / 100':'—',(g.cmcFng!=null?esc(FNG[g.cmcLabel]||g.cmcLabel||'')+`<div class="fg" dir="ltr"><i style="left:${Math.max(0,Math.min(97,g.cmcFng))}%"></i></div>`+'وقت المصدر: '+age(g.cmcSourceAt,30*60000)+'<br>وقت الجلب: '+age(g.cmcFetched,30*60000):'لم تصل قراءة بعد')+(g.cmcError?'<br>تعذر الاتصال؛ آخر قراءة إن وجدت':'')+'<br><a href="https://coinmarketcap.com/charts/fear-and-greed-index/" target="_blank" rel="noopener noreferrer">عرض المؤشر لدى المصدر ↗</a>')
  +`<div class="note">المؤشران مستقلان ولا يُفترض تطابقهما. حالة السوق تقدير داخلي وليست توصية. الأسعار من لقطة السوق: ${age(u?.t,180000)}</div>`;
 }
 const mktBar = () => (LIVE ? `<div class="mbar" id="mbar">${mbarInner()}</div>` : '');
@@ -2805,6 +2811,17 @@ async function fetchHtfContext(sym, htfIv, source) {
 }
 
 Object.assign(act, {
+  async appupdate() {
+    if(!confirm('تحديث المنصة من عنوانها الحالي؟ احفظ أي تعديلات مفتوحة أولاً.')) return;
+    if(!/^https?:$/.test(location.protocol)){alert('النسخة المحلية تحتاج استبدال الملف يدوياً؛ التحديث من داخل التطبيق يتطلب نشره على موقع ثابت.');return;}
+    try { localStorage.setItem('tic_s',JSON.stringify(S)); sessionStorage.setItem('tradeAppRoute',JSON.stringify(routeSnapshot())); } catch(e){alert('تعذر حفظ البيانات محلياً؛ أُلغي التحديث.');return;}
+    try {
+      const url=new URL(location.href); url.searchParams.set('_appupdate',Date.now());
+      const r=await fetch(url.href,{cache:'no-store'}); if(!r.ok) throw new Error('http '+r.status);
+      if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration(); if(reg) await reg.update().catch(()=>{});}
+      location.replace(url.href);
+    } catch(e){alert('تعذر الوصول إلى النسخة المنشورة. حاول مرة أخرى.');}
+  },
   glref() { loadGlobal(true); loadUniverse(true); },
   scpre(d) {
     const c = scCfg(), p = SC_PRE[d.k];
