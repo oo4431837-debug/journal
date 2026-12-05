@@ -168,6 +168,8 @@ html,body,main,#v,#sheet,.card,.cards,.cols,.grid,.gf,.mbar,.seg,.row,.li,.wrap,
 .scan-card .spread-values span{white-space:normal;min-width:0;max-width:100%}
 @media(max-width:520px){.scan-card .metric{grid-template-columns:minmax(0,44%) minmax(0,1fr)}.scan-card .metric.long-metric{grid-template-columns:minmax(0,1fr)}.scan-card .metric.long-metric>b{text-align:start}}
 
+
+.quick-home{padding:14px;background:rgba(10,24,43,.94);border:1px solid #294563;border-radius:16px;margin:8px 0 14px}.quick-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}.quick-tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-height:68px;margin:0!important;white-space:normal;font-size:12px;background:#122740!important;border:1px solid #294563!important}.quick-tile b{font-size:23px;color:#67b8ff}.market-head{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 2px}.mbar .mb{border-radius:14px;background:rgba(10,24,43,.95);min-width:0;overflow-wrap:anywhere}.mbar a{color:#77bfff}.mbar{grid-template-columns:repeat(4,minmax(0,1fr))}.mbar .big{font-size:clamp(17px,2vw,26px)}@media(max-width:760px){.mbar{grid-template-columns:repeat(2,minmax(0,1fr))}.quick-tile{min-height:62px}.market-head .mut{font-size:11px}}@media(min-width:900px){.quick-grid{grid-template-columns:repeat(9,minmax(0,1fr))}}
 </style>
 </head>
 <body>
@@ -615,7 +617,7 @@ function tradeCounts(paper = false) {
   return { total, longs, shorts, open };
 }
 function validate(t) {
-  if (!/^[A-Z0-9]{3,20}$/.test(t.symbol)) return 'رمز غير صالح، مثال: BTCUSDT';
+  if (!/^[\p{L}\p{N}]{3,40}$/u.test(t.symbol)) return 'رمز غير صالح، مثال: BTCUSDT';
   if (!(t.entry > 0 && t.stop > 0)) return 'أدخل سعر الدخول ووقف الخسارة';
   if (t.side === 'long' ? t.stop >= t.entry : t.stop <= t.entry) return 'وقف الخسارة يجب أن يكون تحت الدخول للشراء وفوقه للبيع';
   if ((t.tps || []).some((p) => (t.side === 'long' ? p <= t.entry : p >= t.entry))) return 'الأهداف يجب أن تكون في اتجاه الربح';
@@ -939,13 +941,12 @@ const views = {
     const growthPct = growthBase > 0 ? (cap.netAll / growthBase) * 100 : 0;
     const oi = (t) => `<div class="oi"><div class="row"><b>${esc(t.symbol)} <span class="tag ${t.side === 'long' ? 'up' : 'dn'}">${SIDE[t.side]}</span>${t.paper ? ' <span class="tag">افتراضي</span>' : ''}</b><span class="mut num">دخول ${f(t.entry, 6)} · وقف ${f(t.stop, 6)}</span></div><div class="live" data-lv="${t.id}">${liveHtml(t)}</div></div>`;
     return `<div class="row"><div><div class="mut">${h < 12 ? 'صباح الخير' : 'مساء الخير'}</div><b class="big">${esc(S.set.name || 'الجنرال الرقمي')}</b></div><div class="av">${esc((S.set.name || 'ج').slice(0, 2).toUpperCase())}</div></div>
-    <div style="height:10px"></div>${mktBar()}<div class="cols"><div>
+    <div style="height:10px"></div><section class="quick-home"><div class="row"><b>مركز التحكم</b><span class="mut">وصول مباشر</span></div><div class="quick-grid">${[['scanner','⌕','ماسح الفرص'],['ideas','✦','الأفكار'],['watch','☆','المتابعة'],['charts','▥','الشارت'],['trades','▤','يوميات الصفقات'],['paper','▣','التجريبية'],['ideaperf','◫','أداء الأفكار'],['alerts','♧','التنبيهات'],['guard','⛨','إدارة المخاطر']].map(x=>`<button class="s quick-tile" data-a="open" data-k="${x[0]}"><b>${x[1]}</b><span>${x[2]}</span></button>`).join('')}</div></section>${mktBar()}<div class="cols"><div>
     <div class="card"><div class="row"><b>الصفقات المفتوحة <span class="mut num">(${opens.length})</span></b><span><span class="mut">العائم </span><span id="lv-total">${totalHtml()}</span></span></div>${opens.length ? opens.map(oi).join('') : '<div class="mut" style="margin-top:6px">لا صفقات مفتوحة.</div>'}</div>
     ${marketBlock()}
     </div><div>
     <div class="card hl"><b>هذا الأسبوع</b><p class="mut">أغلقت ${wk.length} صفقة هذا الأسبوع. إجمالي صفقاتك ${tc.total} (شراء ${tc.longs} · بيع ${tc.shorts}).</p><button class="p" data-a="open" data-k="trades">يوميات التداول (${tc.total}) ›</button><div class="mut" style="text-align:center;margin-top:8px;cursor:pointer" data-a="open" data-k="strat">قارن بين الاستراتيجيات</div></div>
     <div class="card"><b>أسبوعك</b><div class="grid g3" style="margin-top:8px"><div><div class="mut">نسبة الفوز</div><div class="big">${W.win == null ? '-' : f(W.win * 100, 0) + '%'}</div></div><div><div class="mut">الصفقات</div><div class="big num">${W.n}</div></div><div><div class="mut">صافي R</div><div class="big ${cls(W.net)} num">${f(W.net)}R</div></div></div></div>
-    <h2>وصول سريع</h2><div class="grid g3" style="grid-template-columns:repeat(4,1fr);gap:6px">${[['trades', '✐', 'اليوميات (' + tc.total + ')'], ['scanner', '⌕', 'فحص عملة'], ['movers', '⇅', 'الرابحون'], ['calendar', '▦', 'التقويم'], ['alerts', '🔔', 'تنبيهات (' + S.alerts.filter((a) => !a.fired).length + ')'], ['paper', '▣', 'افتراضي'], ['guard', '⛨', 'الحارس'], ['risk', '🎓', 'تعلّم']].map((x) => `<button class="s qa" data-a="open" data-k="${x[0]}"><b>${x[1]}</b>${x[2]}</button>`).join('')}</div>
     <h2 style="margin-top:14px">يحدث الآن</h2><div class="card">${row('🔥 سلسلة التسجيل اليومية', streak() + ' يوم')}${row('صفقات مفتوحة', '<span class="num">' + opens.filter((t) => !t.paper).length + '</span>')}${row('إجمالي الصفقات', '<span class="num">' + tc.total + ' (شراء ' + tc.longs + ' · بيع ' + tc.shorts + ')</span>')}${row('أفكار نشطة', '<span class="num">' + ideasOn + '</span>')}</div>
     <h2>أداء دفترك</h2><div class="grid g3"><div class="card"><div class="mut">النمو المتحرك</div><div class="big ${cls(cap.netAll)} num">${sg(growthPct)}${f(growthPct, 1)}%</div></div><div class="card"><div class="mut">أفضل صفقة</div><div class="big up num">${f(best)}R</div></div><div class="card"><div class="mut">استراتيجيات</div><div class="big num">${st.byStr.length}</div></div></div>
     ${top ? `<div class="card"><div class="row"><b>أفضل استراتيجية</b><span class="${cls(top.P.net)} big num">${f(top.P.net)} $</span></div><div class="mut">${esc(top.k)} · ${top.R.n} صفقة</div></div>` : ''}
@@ -1348,7 +1349,7 @@ Object.assign(ui, { prices: {}, valid: null, live: 0, pmeta: {}, fail: {}, kh: {
 const jget = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error('http ' + r.status); return r.json(); };
 const symQ = (a) => encodeURIComponent(JSON.stringify(a));
 const kfmt = (x) => (x >= 1e6 ? f(x / 1e6, 2) + 'M' : x >= 1e3 ? f(x / 1e3, 1) + 'K' : f(x, 0));
-const okSym = (s) => /^[A-Z0-9]{3,20}$/.test(s);
+const okSym = (s) => /^[\p{L}\p{N}]{3,40}$/u.test(s);
 const needLive = () => '<div class="card mut">هذه الميزة تعمل عند فتح التطبيق من الرابط العام خارج Claude، لأن Claude يمنع الصفحة من الاتصال ببيانات Binance.</div>';
 function symList() {
   return [...new Set([...S.trades.filter((t) => t.status !== 'closed').map((t) => t.symbol), ...S.ideas.filter((i) => !CLOSED_I.includes(i.status)).map((i) => i.symbol), ...S.alerts.filter((a) => !a.fired).map((a) => a.symbol), ...S.watch.map((w) => w.symbol), ...DEFAULT_SYMS])].filter(okSym);
@@ -1735,7 +1736,7 @@ async function klines(s, qs) {
   let er;
   for (const i of order) {
     try {
-      const r = toK(await tmo(H[i] + '?symbol=' + s + '&' + qs, 7000));
+      const r = toK(await tmo(H[i] + '?symbol=' + encodeURIComponent(s) + '&' + qs, 7000));
       ui.kh[s] = i;
       return r;
     } catch (e) { er = e; }
@@ -1902,7 +1903,7 @@ Object.assign(act, {
   async liqload() {
     const s = ($('#lq-s').value || 'BTCUSDT').trim().toUpperCase(), box = $('#lq'); if (!okSym(s)) { box.textContent = 'رمز غير صالح'; return; }
     try {
-      const d = await jget(`${BN}/api/v3/depth?symbol=${s}&limit=500`), mid = (+d.bids[0][0] + +d.asks[0][0]) / 2, rng = 0.015, nb = 12, bw = (mid * rng) / nb, bid = Array(nb).fill(0), ask = Array(nb).fill(0);
+      const d = await jget(`${BN}/api/v3/depth?symbol=${encodeURIComponent(s)}&limit=500`), mid = (+d.bids[0][0] + +d.asks[0][0]) / 2, rng = 0.015, nb = 12, bw = (mid * rng) / nb, bid = Array(nb).fill(0), ask = Array(nb).fill(0);
       d.bids.forEach(([p, q]) => { const i = Math.floor((mid - p) / bw); if (i >= 0 && i < nb) bid[i] += p * q; });
       d.asks.forEach(([p, q]) => { const i = Math.floor((p - mid) / bw); if (i >= 0 && i < nb) ask[i] += p * q; });
       const mx = Math.max(...bid, ...ask, 1), rows = [...ask.map((v, i) => ({ v, lo: mid + i * bw, a: true })).reverse(), ...bid.map((v, i) => ({ v, lo: mid - (i + 1) * bw, a: false }))];
@@ -2056,13 +2057,13 @@ Object.assign(act, {
     if(alreadyClosed) weightedExit.parts.forEach(part=>tradeEvents.push({type:'target_exit',label:`خروج موزون عند TP${part.target} (${f(part.share,2)}%)`,price:part.price,at:now}));
     openSheet({ symbol: i.symbol, tf: i.tf || '1h', side: i.side, status: alreadyClosed?'closed':'open', sizeMode: i.sizeMode || 'usd', entry: i.entry, stop: i.stop, tps: i.tps || [], tpShares: normalizeTpShares(i), remFactor: 1, realizedPartial: 0, tpi: alreadyClosed?weightedExit.parts.length:0, qty: qtyVal, usd: usdVal, exit: alreadyClosed?weightedExit.price:null, autoExitPrice:alreadyClosed, exitCalculation:alreadyClosed?{method:'weighted_targets',shareTotal:weightedExit.shareTotal,parts:weightedExit.parts}:null, strategy: i.strategy, reason: i.reason, notes: i.note, fees: 0, openedAt: i.at || now, closedAt:alreadyClosed?now:null, updatedAt: now, events: tradeEvents });
   },
-  wadd() { const s = $('#w-sym').value.trim().toUpperCase(); if (!/^[A-Z0-9]{3,20}$/.test(s)) { $('#w-err').textContent = 'رمز غير صالح'; return; } S.watch.unshift({ id: nid(), symbol: s, level: num($('#w-lv').value) || null, note: $('#w-note').value.trim().slice(0, 200) }); persist(); render(); },
+  wadd() { const s = $('#w-sym').value.trim().toUpperCase(); if (!/^[\p{L}\p{N}]{3,40}$/u.test(s)) { $('#w-err').textContent = 'رمز غير صالح'; return; } S.watch.unshift({ id: nid(), symbol: s, level: num($('#w-lv').value) || null, note: $('#w-note').value.trim().slice(0, 200) }); persist(); render(); },
   wdel(d) { S.watch = S.watch.filter((x) => x.id !== d.id); persist(); render(); },
   wscan(d) { pushRoute(); ui.sc.sym = d.s; ui.sc.single = null; ui.page = 'scanner'; setNextScroll(0); render(); setTimeout(()=>{ const e=$('#sc-sym'); if(e){e.value=d.s; act.scansingle();} },80); },
   waddquick(d) { if(!S.watch.some(w=>w.symbol===d.s)){S.watch.unshift({id:nid(),symbol:d.s,level:null,note:''});persist();notify('تمت إضافة '+d.s+' إلى قائمة المتابعة');} else notify('العملة موجودة بالفعل في قائمة المتابعة'); },
   aladd() {
     const s = $('#al-sym').value.trim().toUpperCase(), lv = num($('#al-lv').value);
-    if (!/^[A-Z0-9]{3,20}$/.test(s) || !(lv > 0)) { $('#al-err').textContent = 'أدخل رمزاً وسعراً صحيحين'; return; }
+    if (!/^[\p{L}\p{N}]{3,40}$/u.test(s) || !(lv > 0)) { $('#al-err').textContent = 'أدخل رمزاً وسعراً صحيحين'; return; }
     const dVal = $('#al-dir').value;
     const now = Date.now();
     const newAlId = nid();
@@ -2122,7 +2123,7 @@ async function loadUniverse(force) {
   ui.uniP = (async () => {
     for (const [n, u, p, fut] of UNI_SRC) {
       try {
-        const rows = p(await tmo(u, 11000)).filter((x) => /^[A-Z0-9]+USDT$/.test(x.s) && !STABLE.test(x.s) && x.p > 0 && isFinite(x.c) && x.v >= 0); if (rows.length < 20) continue;
+        const rows = p(await tmo(u, 11000)).filter((x) => /^[\p{L}\p{N}]+USDT$/u.test(x.s) && !STABLE.test(x.s) && x.p > 0 && isFinite(x.c) && x.v >= 0); if (rows.length < 20) continue;
         const act24 = rows.filter((x) => x.v > 1e6);
         ui.uniFut = !!fut; ui.uni = { t: Date.now(), src: n, rows, tv: rows.reduce((a, x) => a + x.v, 0), br: act24.length ? (act24.filter((x) => x.c > 0).length / act24.length) * 100 : null }; return ui.uni;
       } catch (e) {}
@@ -2141,27 +2142,30 @@ async function loadGlobal(force) {
     const n = { ...(ui.gl || {}), t: Date.now() }; let ok = false;
     try { const d = (await tmo('https://api.coingecko.com/api/v3/global')).data; n.mc = d.total_market_cap.usd; n.vol = d.total_volume.usd; n.mcChg = d.market_cap_change_percentage_24h_usd; n.btcD = d.market_cap_percentage.btc; n.src = 'CoinGecko'; n.gt = Date.now(); ok = true; }
     catch (e) { try { const d = await tmo('https://api.coinpaprika.com/v1/global'); n.mc = d.market_cap_usd; n.vol = d.volume_24h_usd; n.mcChg = d.market_cap_change_24h; n.btcD = d.bitcoin_dominance_percentage; n.src = 'CoinPaprika'; n.gt = Date.now(); ok = true; } catch (e2) {} }
-    try { const d = (await tmo('https://api.alternative.me/fng/?limit=2')).data; n.fng = +d[0].value; n.fngL = d[0].value_classification; n.fngP = d[1] ? +d[1].value : null; n.ft = Date.now(); ok = true; } catch (e) {}
+    try { const d = (await tmo('https://api.alternative.me/fng/?limit=2')).data; n.fng = +d[0].value; n.fngL = d[0].value_classification; n.fngP = d[1] ? +d[1].value : null; n.ft = Date.now(); n.fSourceAt = Number(d[0].timestamp)*1000; n.fNext = n.ft + Number(d[0].time_until_update||0)*1000; ok = true; } catch (e) {}
     if (ok) { ui.gl = n; ui.glF = 0; try { localStorage.setItem('tic_gl', JSON.stringify(n)); } catch (e) {} } else ui.glF = Date.now();
   })().finally(() => { ui.glP = null; paintGlobal(); });
 }
 function mState() {
   const g = ui.gl || {}, u = ui.uni; let sc = 0, n = 0; const rs = [];
-  if (g.fng != null) { n++; sc += g.fng >= 55 ? 1 : g.fng <= 45 ? -1 : 0; rs.push((g.fng >= 55 ? 'طمع ' : g.fng <= 45 ? 'خوف ' : 'مؤشر محايد ') + g.fng); }
-  if (g.mcChg != null) { n++; sc += g.mcChg > 0.5 ? 1 : g.mcChg < -0.5 ? -1 : 0; rs.push('القيمة السوقية ' + sg(g.mcChg) + f(g.mcChg, 1) + '%'); }
-  if (u && u.br != null) { n++; sc += u.br >= 55 ? 1 : u.br <= 45 ? -1 : 0; rs.push(f(u.br, 0) + '% من العملات صاعدة'); }
-  if (!n) return null;
+  if (g.fng != null && g.fSourceAt && Date.now()-g.fSourceAt<36*3600000) { n++; sc += g.fng >= 55 ? 1 : g.fng <= 45 ? -1 : 0; rs.push((g.fng >= 55 ? 'طمع ' : g.fng <= 45 ? 'خوف ' : 'مؤشر محايد ') + g.fng); }
+  if (g.mcChg != null && Date.now()-g.gt<900000) { n++; sc += g.mcChg > 0.5 ? 1 : g.mcChg < -0.5 ? -1 : 0; rs.push('القيمة السوقية ' + sg(g.mcChg) + f(g.mcChg, 1) + '%'); }
+  if (u && u.br != null && Date.now()-u.t<180000) { n++; sc += u.br >= 55 ? 1 : u.br <= 45 ? -1 : 0; rs.push(f(u.br, 0) + '% من العملات صاعدة'); }
+  if (n<2) return null;
   return sc >= 2 ? ['up', 'إيجابي', rs] : sc <= -2 ? ['dn', 'سلبي', rs] : ['warn', 'محايد', rs];
 }
 function mbarInner() {
-  const g = ui.gl || {}, u = ui.uni, ms = mState(), cell = (x) => `<div class="mb">${x}</div>`;
-  const vol = g.vol != null ? bfmt(g.vol) + ' $' : u ? bfmt(u.tv) + ' $' : '...', vs = g.vol != null ? (u ? 'Binance USDT: ' + bfmt(u.tv) + ' $' : '') : u ? 'مجموع أزواج Binance USDT فقط' : '';
-  const stl = g.gt && Date.now() - g.gt > 900000 ? ' · آخر تحديث ' + hms(g.gt) : '';
-  return cell(`<span class="mut">حجم التداول / السيولة (24س)</span><b class="big num">${vol}</b><span class="mut sub">${vs}</span>`)
-    + cell(`<span class="mut">القيمة السوقية الإجمالية</span><b class="big num">${g.mc != null ? bfmt(g.mc) + ' $' : '...'}</b><span class="mut sub">${g.mcChg != null ? `<span class="num ${cls(g.mcChg)}">${sg(g.mcChg)}${f(g.mcChg, 2)}%</span> خلال 24س` : ''}${g.btcD != null ? ' · هيمنة BTC ' + f(g.btcD, 1) + '%' : ''}</span>`)
-    + cell(`<span class="mut">الخوف والطمع</span><div><b class="big num">${g.fng != null ? g.fng : '...'}</b> <span>${g.fng != null ? FNG[g.fngL] || esc(g.fngL) : ''}</span></div>${g.fng != null ? `<div class="fg" dir="ltr"><i style="left:${Math.min(97, g.fng)}%"></i></div><span class="mut sub">${g.fngP != null ? 'أمس: ' + g.fngP : ''}</span>` : ''}`)
-    + cell(`<span class="mut">حالة السوق العامة</span>${ms ? `<b class="big ${ms[0]}">${ms[1]}</b><span class="mut sub">${ms[2].join(' · ')}</span>` : '<b class="big mut">غير متاح</b>'}`)
-    + `<div class="note">المصادر: ${esc(g.src || 'CoinGecko / CoinPaprika')} · مؤشر الخوف والطمع: Alternative.me${g.ft ? ' (آخر تحديث: '+fmtDateTime(g.ft)+')' : ''} · ${u ? esc(u.src) : 'Binance'}${stl} <button class="s" data-a="glref">تحديث</button>${!g.t && !u ? ' · <span class="warn">تعذر الجلب، قد تُحجب المصادر في شبكتك</span>' : ''}</div>`;
+ const g=ui.gl||{},u=ui.uni,ms=mState(), age=(t,limit)=>!t?'وقت المصدر غير متاح':fmtDateTime(t)+(Date.now()-t>limit?' · بيانات قديمة':''), pct=v=>v==null?'—':`<span class="${cls(v)}">${sg(v)}${f(v,2)}%</span>`, cell=(title,value,sub)=>`<div class="mb"><span class="mut">${title}</span><b class="big num">${value}</b><span class="mut sub">${sub}</span></div>`;
+ const coin=s=>{const x=u?.rows?.find(x=>x.s===s);return cell(s,x?f(x.p,2)+' $':'—',x?pct(x.c)+' · '+esc(u.src):'غير متاح')};
+ return `<div class="market-head"><div><b>نبض السوق</b><div class="mut">${ms?`<span class="${ms[0]}">${ms[1]}</span> · ${ms[2].join(' · ')}`:'بيانات حديثة غير كافية للتقييم'}</div></div><button class="s" data-a="glref">↻ تحديث</button></div>`
+ +coin('BTCUSDT')+coin('ETHUSDT')
+ +cell('القيمة السوقية',g.mc!=null?bfmt(g.mc)+' $':'—',pct(g.mcChg)+' · '+esc(g.src||'غير متاح')+'<br>وقت الجلب: '+age(g.gt,900000))
+ +cell('حجم التداول العالمي 24س',g.vol!=null?bfmt(g.vol)+' $':'—',esc(g.src||'غير متاح'))
+ +cell('هيمنة BTC',g.btcD!=null?f(g.btcD,1)+'%':'—',esc(g.src||'غير متاح'))
+ +cell('اتساع السوق',u?.br!=null?f(u.br,1)+'% صاعدة':'—',u?esc(u.src)+' · حجم يومي فوق مليون $<br>'+age(u.t,180000):'غير متاح')
+ +cell('الخوف والطمع · Alternative.me',g.fng!=null?g.fng+' / 100':'—',(g.fng!=null?esc(FNG[g.fngL]||g.fngL||''):'')+`<div class="fg" dir="ltr"><i style="left:${Math.max(0,Math.min(97,g.fng||0))}%"></i></div>`+'تاريخ قراءة المصدر: '+age(g.fSourceAt,36*3600000)+'<br>وقت الجلب: '+age(g.ft,36*3600000))
+ +cell('الخوف والطمع · CoinMarketCap','—','لا يوجد اتصال API موثق حالياً<br><a href="https://coinmarketcap.com/charts/fear-and-greed-index/" target="_blank" rel="noopener noreferrer">عرض المؤشر لدى المصدر ↗</a>')
+ +`<div class="note">المؤشران مستقلان ولا يُفترض تطابقهما. حالة السوق تقدير داخلي وليست توصية. الأسعار من لقطة السوق: ${age(u?.t,180000)}</div>`;
 }
 const mktBar = () => (LIVE ? `<div class="mbar" id="mbar">${mbarInner()}</div>` : '');
 function paintGlobal() { const e = $('#mbar'); if (e) e.innerHTML = mbarInner(); updateMs(); }
@@ -2239,7 +2243,7 @@ function mountDepth(box,s,futures){
  const wall=x=>x.reduce((a,b)=>a[0]*a[1]>b[0]*b[1]?a:b);const bw=wall(bids),aw=wall(asks);
  const gb=group(bids,false),ga=group(asks,true);const maxQ=Math.max(1,...gb.map(r=>r[1]),...ga.map(r=>r[1]));
  const persistWall=previous&&previous[0]===bw[0]&&previous[1]===aw[0];previous=[bw[0],aw[0]];
- if(Date.now()-lastExtra>30000){lastExtra=Date.now();const jobs=[tmo(base+'aggTrades?symbol='+s+'&limit=500')];if(futures)jobs.push(tmo(base+'openInterest?symbol='+s),tmo(base+'premiumIndex?symbol='+s),tmo(BF+'/futures/data/openInterestHist?symbol='+s+'&period=5m&limit=2'));const r=await Promise.allSettled(jobs),val=i=>r[i]?.status==='fulfilled'?r[i].value:null, tr=val(0),oi=val(1),fund=val(2),hist=val(3);extra=row('صافي حجم آخر 500 صفقة منفذة (نافذة متحركة)',Array.isArray(tr)?f(tr.reduce((v,t)=>v+(t.m?-1:1)*Number(t.q),0),4):'غير متاح')+row('Open Interest',oi?f(+oi.openInterest,4):'غير متاح')+row('تغير OI خلال 5 دقائق',hist?.length===2&&+hist[0].sumOpenInterest>0?f(100*(hist[1].sumOpenInterest/hist[0].sumOpenInterest-1),2)+'%':'غير متاح')+row('Funding Rate',fund?f(100*Number(fund.lastFundingRate),4)+'%':'غير متاح');}
+ if(Date.now()-lastExtra>30000){lastExtra=Date.now();const jobs=[tmo(base+'aggTrades?symbol='+encodeURIComponent(s)+'&limit=500')];if(futures)jobs.push(tmo(base+'openInterest?symbol='+encodeURIComponent(s)),tmo(base+'premiumIndex?symbol='+encodeURIComponent(s)),tmo(BF+'/futures/data/openInterestHist?symbol='+s+'&period=5m&limit=2'));const r=await Promise.allSettled(jobs),val=i=>r[i]?.status==='fulfilled'?r[i].value:null, tr=val(0),oi=val(1),fund=val(2),hist=val(3);extra=row('صافي حجم آخر 500 صفقة منفذة (نافذة متحركة)',Array.isArray(tr)?f(tr.reduce((v,t)=>v+(t.m?-1:1)*Number(t.q),0),4):'غير متاح')+row('Open Interest',oi?f(+oi.openInterest,4):'غير متاح')+row('تغير OI خلال 5 دقائق',hist?.length===2&&+hist[0].sumOpenInterest>0?f(100*(hist[1].sumOpenInterest/hist[0].sumOpenInterest-1),2)+'%':'غير متاح')+row('Funding Rate',fund?f(100*Number(fund.lastFundingRate),4)+'%':'غير متاح');}
  panel.innerHTML='<b>دفتر الطلبات — '+esc(s)+' · '+(futures?'Binance Futures':'Binance Spot')+'</b>'+row('وقت التحديث',new Date().toLocaleTimeString())+row('شراء / بيع (قيمة المستويات المستلمة)',f(pct,2)+'% / '+f(100-pct,2)+'%')+row('Spread',f(100*(asks[0][0]-bids[0][0])/mid,4)+'%')+row('أكبر طلب شراء / بيع',f(bw[0],8)+' / '+f(aw[0],8))+row('ثبات سعر أكبر طلبين بين لقطتين',persistWall?'نعم':'غير مؤكد')+'<div style="display:flex;height:8px;margin:12px 0"><div style="background:#25b88a;width:'+pct+'%"></div><div style="background:#e85b70;flex:1"></div></div><label>تجميع الأسعار<select class="depth-step">'+[0,0.000001,0.00001,0.0001,0.001,0.01,0.1,1,10].map(v=>'<option value="'+v+'" '+(v===step?'selected':'')+'>'+(v||'بدون تجميع')+'</option>').join('')+'</select></label><div class="mut">التجميع من العمق المستلم فقط؛ آخر نطاق قد يكون ناقصاً.</div><div class="wrap"><table><tr><th>شراء</th><th>كمية</th><th>بيع</th><th>كمية</th></tr>'+Array.from({length:Math.min(20,Math.max(gb.length,ga.length))},(_,i)=>{const b=gb[i],a=ga[i];return '<tr><td class="up">'+(b?.[0]??'-')+'</td><td style="background:linear-gradient(to left,#25b88a33 '+(100*(b?.[1]||0)/maxQ)+'%,transparent 0)">'+(b?f(b[1],2):'-')+'</td><td class="dn">'+(a?.[0]??'-')+'</td><td style="background:linear-gradient(to right,#e85b7033 '+(100*(a?.[1]||0)/maxQ)+'%,transparent 0)">'+(a?f(a[1],2):'-')+'</td></tr>';}).join('')+'</table></div>'+extra+'<div class="mut">الأوامر قابلة للإلغاء؛ ليست سيولة منفذة. تحديث كل 5 ثوانٍ أثناء فتح الشارت.</div>';panel.querySelector('.depth-step').onchange=e=>{step=Number(e.target.value);};
  }catch(e){panel.textContent='دفتر الطلبات غير متاح حالياً؛ ستتم إعادة المحاولة.';}if(panel.isConnected)setTimeout(update,5000);}
  update();
