@@ -190,7 +190,27 @@ html,body,main,#v,#sheet,.card,.cards,.cols,.grid,.gf,.mbar,.seg,.row,.li,.wrap,
  .sheet{width:100%;max-width:100%;overflow-x:hidden}
  .watch-item,.watch-table,.opp-grid,.scan-results{max-width:100%;min-width:0}
 }
-.chart-interactive{position:relative;max-width:100%}.chart-interactive svg{width:100%;max-width:100%;display:block;pointer-events:auto}.chart-floating-price{display:none;position:absolute;top:52px;left:8px;z-index:10;padding:5px 8px;border:1px solid var(--ac);border-radius:7px;background:#071426;color:#fff;font-size:12px;direction:rtl;pointer-events:none;max-width:calc(100% - 16px);box-sizing:border-box;white-space:normal}.chart-readout{min-height:35px} </style>
+.chart-interactive{position:relative;max-width:100%}.chart-interactive svg{width:100%;max-width:100%;display:block;pointer-events:auto}.chart-floating-price{display:none;position:absolute;top:52px;left:8px;z-index:10;padding:5px 8px;border:1px solid var(--ac);border-radius:7px;background:#071426;color:#fff;font-size:12px;direction:rtl;pointer-events:none;max-width:calc(100% - 16px);box-sizing:border-box;white-space:normal}.chart-readout{min-height:35px} 
+ /* V21.5: one chart readout; never cover candles with duplicate floating tooltip. */
+ .chart-interactive .chart-floating-price{display:none!important}
+ .chart-readout{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;position:relative;z-index:1}
+ .chart-readout .chart-ohlc{font-variant-numeric:tabular-nums;direction:ltr;unicode-bidi:isolate}
+ .chart-help{font-size:11px;margin-top:5px}
+ /* Pair each scanner label with its value on wide desktop and tablet layouts. */
+ .scan-card .metric{display:grid;grid-template-columns:minmax(110px,max-content) minmax(0,1fr);gap:12px;align-items:baseline;padding:8px 10px;margin:3px 0;border:1px solid rgba(110,160,215,.18);border-radius:7px;background:rgba(8,24,44,.20);position:relative}
+ .scan-card .metric>span{grid-column:1;min-width:0;overflow-wrap:anywhere;word-break:normal;text-align:start}
+ .scan-card .metric>b{grid-column:2;min-width:0;overflow-wrap:anywhere;word-break:normal;text-align:end;justify-self:stretch}
+ .scan-card .metric::before{content:"";position:absolute;top:50%;inset-inline-start:0;inset-inline-end:0;border-top:1px dotted rgba(132,169,205,.16);pointer-events:none}
+ .scan-card .metric>span,.scan-card .metric>b{position:relative;background:var(--card);padding:1px 5px;border-radius:3px}
+ @media(max-width:620px){
+  .chart-readout{font-size:11px;padding:6px;gap:4px 8px}
+  .chart-readout .chart-ohlc{flex-basis:100%;font-size:10px}
+  .chart-help{display:none}
+  .scan-card .metric,.scan-card .metric.long-metric{grid-template-columns:minmax(0,43%) minmax(0,1fr);gap:6px;padding:7px 5px}
+  .scan-card .metric>span{grid-column:1}
+  .scan-card .metric>b,.scan-card .metric.long-metric>b{grid-column:2;text-align:end}
+ }
+</style>
 </head>
 <body>
 <header id="top"></header>
@@ -697,7 +717,7 @@ const curve = (pts) => {
 function sessions(){const now=new Date(),sa=new Date(now.toLocaleString('en-US',{timeZone:'Asia/Riyadh'})),fmt=d=>d.toLocaleTimeString('ar-SA',{hour:'numeric',minute:'2-digit',hour12:true,timeZone:'Asia/Riyadh'});const defs=[['آسيا — طوكيو','Asia/Tokyo',9,18],['لندن','Europe/London',8,17],['نيويورك','America/New_York',8,17]];return defs.map(([n,tz,oh,ch])=>{const parts=new Intl.DateTimeFormat('en-GB',{timeZone:tz,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now),v=+parts.find(x=>x.type==='hour').value*60+(+parts.find(x=>x.type==='minute').value),on=v>=oh*60&&v<ch*60;const make=(h)=>{const q=new Intl.DateTimeFormat('en-CA',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now),get=k=>+q.find(x=>x.type===k).value,yy=get('year'),mm=get('month'),dd=get('day'),guess=Date.UTC(yy,mm-1,dd,h,0),op=new Intl.DateTimeFormat('en-GB',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(guess)),oy=+op.find(x=>x.type==='year').value,om=+op.find(x=>x.type==='month').value,od=+op.find(x=>x.type==='day').value,ohh=+op.find(x=>x.type==='hour').value,omi=+op.find(x=>x.type==='minute').value,offset=Date.UTC(oy,om-1,od,ohh,omi)-guess;return new Date(guess-offset);};return `<div class="card"><div class="row"><b>${n}</b><span class="tag ${on?'up':''}">${on?'مفتوحة':'مغلقة'}</span></div><div class="mut">محلياً: ${String(oh).padStart(2,'0')}:00 – ${String(ch).padStart(2,'0')}:00</div><div>السعودية: <b>${fmt(make(oh))} – ${fmt(make(ch))}</b></div></div>`;}).join('');}
 
 
-const APP_VERSION = "V21.4";
+const APP_VERSION = "V21.5";
 const ui = { tab: 'home', sub: 'trades', filter: 'all', del: null, chat: [], busy: false, scrollMap: {}, pendingScroll: null, c: { bal: 1000, risk: 1, entry: '', stop: '', fee: 0.05, lev: 5, mode: 'qty', size: '', tgt: '', dd: 20 } };
 const TABS = [['home', 'الرئيسية', '⌂'], ['ideas', 'الأفكار', '✦'], ['desk', 'المكتب', '▤'], ['ai', 'المستشار', '◉'], ['me', 'الملف', '☺']];
 
@@ -1967,7 +1987,7 @@ function chartSvg(k) {
   const e20 = ema(k.map((x) => x.c), 20), e50 = ema(k.map((x) => x.c), 50);
   const line = (a, col) => `<polyline fill="none" stroke="${col}" stroke-width="1" points="${a.map((v, i) => (v == null ? '' : `${(i + 0.5) * cw},${y(v)}`)).filter(Boolean).join(' ')}"/>`;
   const candles=k.map(x=>({t:x.t,o:x.o,h:x.h,l:x.l,c:x.c}));
-  return `<div class="chart-interactive" data-chart-wrap><div class="chart-readout" data-chart-readout><b>حرّك المؤشر فوق الشموع</b><span>سعر المؤشر والوقت وبيانات OHLC ستظهر هنا</span></div><svg data-chart-svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-label="مخطط شموع تفاعلي">${k.map((x, i) => { const c = x.c >= x.o ? 'var(--up)' : 'var(--dn)', cx = (i + 0.5) * cw; return `<line x1="${cx}" x2="${cx}" y1="${y(x.h)}" y2="${y(x.l)}" stroke="${c}" stroke-width=".8"/><rect x="${cx - cw * 0.35}" y="${Math.min(y(x.o), y(x.c))}" width="${cw * 0.7}" height="${Math.max(0.6, Math.abs(y(x.o) - y(x.c)))}" fill="${c}"/>`; }).join('')}${line(e20, 'var(--ac)')}${line(e50, '#e0a030')}<line data-cross-x x1="0" x2="0" y1="0" y2="${H}" stroke="var(--tx)" stroke-dasharray="3 3" opacity=".75"/><line data-cross-y x1="0" x2="${W}" y1="0" y2="0" stroke="var(--tx)" stroke-dasharray="3 3" opacity=".75"/><rect data-price-label-bg x="240" y="0" width="59" height="12" rx="2" fill="#102b4b" opacity="0"/><text data-price-label x="296" y="9" text-anchor="end" font-size="8" fill="#ffffff" opacity="0">—</text><rect x="0" y="0" width="${W}" height="${H}" fill="transparent" pointer-events="all"/></svg><div hidden data-chart-candles="${esc(JSON.stringify(candles))}"></div></div>`;
+  return `<div class="chart-interactive" data-chart-wrap><div class="chart-readout" data-chart-readout aria-live="off"><span>بيانات الشمعة تظهر هنا عند تحريك المؤشر</span></div><svg data-chart-svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-label="مخطط شموع تفاعلي">${k.map((x, i) => { const c = x.c >= x.o ? 'var(--up)' : 'var(--dn)', cx = (i + 0.5) * cw; return `<line x1="${cx}" x2="${cx}" y1="${y(x.h)}" y2="${y(x.l)}" stroke="${c}" stroke-width=".8"/><rect x="${cx - cw * 0.35}" y="${Math.min(y(x.o), y(x.c))}" width="${cw * 0.7}" height="${Math.max(0.6, Math.abs(y(x.o) - y(x.c)))}" fill="${c}"/>`; }).join('')}${line(e20, 'var(--ac)')}${line(e50, '#e0a030')}<line data-cross-x x1="0" x2="0" y1="0" y2="${H}" stroke="var(--tx)" stroke-dasharray="3 3" opacity=".75"/><line data-cross-y x1="0" x2="${W}" y1="0" y2="0" stroke="var(--tx)" stroke-dasharray="3 3" opacity=".75"/><rect data-price-label-bg x="240" y="0" width="59" height="12" rx="2" fill="#102b4b" opacity="0"/><text data-price-label x="296" y="9" text-anchor="end" font-size="8" fill="#ffffff" opacity="0">—</text><rect x="0" y="0" width="${W}" height="${H}" fill="transparent" pointer-events="all"/></svg><div hidden data-chart-candles="${esc(JSON.stringify(candles))}"></div></div>`;
 }
 
 function attachChartCrosshair(root) {
@@ -1977,13 +1997,11 @@ function attachChartCrosshair(root) {
   if(!candles.length){out.textContent='تعذر قراءة بيانات الشموع';return;}
   const hi=Math.max(...candles.map(c=>c.h)),lo=Math.min(...candles.map(c=>c.l)),vx=svg.querySelector('[data-cross-x]'),vy=svg.querySelector('[data-cross-y]'),priceLabel=svg.querySelector('[data-price-label]'),priceBg=svg.querySelector('[data-price-label-bg]');
   const digits=hi<1?Math.max(6,Math.min(10,Math.ceil(-Math.log10(hi||1))+4)):4;
-  const bubble=document.createElement('div');bubble.className='chart-floating-price';bubble.style.display='block';wrap.appendChild(bubble);
   function showAt(x,y){
     x=Math.max(0,Math.min(300,x));y=Math.max(0,Math.min(150,y));
     const idx=Math.max(0,Math.min(candles.length-1,Math.floor(x/300*candles.length))),c=candles[idx];
     const price=hi-(Math.max(4,Math.min(146,y))-4)/142*(hi-lo),formatted=f(price,digits);
-    out.innerHTML='<b>'+fmtDateTime(c.t)+'</b><span class="tag">سعر المؤشر: '+formatted+'</span><span>فتح '+f(c.o,digits)+'</span><span>أعلى '+f(c.h,digits)+'</span><span>أدنى '+f(c.l,digits)+'</span><span>إغلاق '+f(c.c,digits)+'</span>';
-    bubble.textContent='سعر المؤشر '+formatted+' | إغلاق الشمعة '+f(c.c,digits);
+    out.innerHTML='<b>'+fmtDateTime(c.t)+'</b><span class="tag">المؤشر '+formatted+'</span><span class="chart-ohlc">O '+f(c.o,digits)+' · H '+f(c.h,digits)+' · L '+f(c.l,digits)+' · C '+f(c.c,digits)+'</span>';
     const cx=(idx+.5)*(300/candles.length);if(vx){vx.setAttribute('x1',cx);vx.setAttribute('x2',cx)}if(vy){vy.setAttribute('y1',y);vy.setAttribute('y2',y)}
     if(priceLabel&&priceBg){priceLabel.textContent=formatted;priceLabel.setAttribute('y',Math.max(9,Math.min(147,y+3)));priceBg.setAttribute('y',Math.max(0,Math.min(138,y-6)));priceLabel.setAttribute('opacity','1');priceBg.setAttribute('opacity','1')}
   }
@@ -2026,7 +2044,7 @@ Object.assign(act, {
   async chload() {
     const s = ($('#ch-s').value || 'BTCUSDT').trim().toUpperCase(), iv = $('#ch-i').value || '1h', box = $('#ch'); if (!okSym(s)) { box.textContent = 'رمز غير صالح'; return; }
     const source=ui.ch.s===s?ui.ch.marketSource:null; ui.ch = { s, i: iv, marketSource:source };
-    try { const kk = source?await scanK(s,iv,300,source):await getK(s, iv, 300), k = kk.slice(-120), a = analyze(k), first = k[0].o, ia = indAll(kk); ia.intervalLabel = iv; box.innerHTML = `<div class="row"><b>${esc(s)} · ${iv}</b><b class="${cls(a.p - first)}">${f(a.p, 6)} · آخر شمعة مغلقة</b></div>${chartSvg(k)}<div class="mut"><b>مؤشر الشارت V21.4:</b> يظهر السعر عند تحريك الماوس، وقراءة آخر شمعة تظهر فور التحميل. إذا لم تظهر عبارة V21.4 فالنسخة المنشورة قديمة.</div><div style="margin-top:8px">${sigTags(a)}</div><div class="row" style="margin-top:8px"><button class="s" data-a="wscan" data-s="${esc(s)}">فحص هذه العملة</button><button class="s" data-a="waddquick" data-s="${esc(s)}">إضافة للمتابعة</button></div>${indHtml(ia)}${row('أقرب دعم', lvl(a.sup))}${row('أقرب مقاومة', lvl(a.res))}${row('ATR', f(a.atr, 6))}`; attachChartCrosshair(box); mountDepth(box,s,source?source==='Binance Futures':ui.kh[s]===2); }
+    try { const kk = source?await scanK(s,iv,300,source):await getK(s, iv, 300), k = kk.slice(-120), a = analyze(k), first = k[0].o, ia = indAll(kk); ia.intervalLabel = iv; box.innerHTML = `<div class="row"><b>${esc(s)} · ${iv}</b><b class="${cls(a.p - first)}">${f(a.p, 6)} · آخر شمعة مغلقة</b></div>${chartSvg(k)}<div class="mut chart-help">حرّك المؤشر لعرض سعر المستوى وبيانات الشمعة.</div><div style="margin-top:8px">${sigTags(a)}</div><div class="row" style="margin-top:8px"><button class="s" data-a="wscan" data-s="${esc(s)}">فحص هذه العملة</button><button class="s" data-a="waddquick" data-s="${esc(s)}">إضافة للمتابعة</button></div>${indHtml(ia)}${row('أقرب دعم', lvl(a.sup))}${row('أقرب مقاومة', lvl(a.res))}${row('ATR', f(a.atr, 6))}`; attachChartCrosshair(box); mountDepth(box,s,source?source==='Binance Futures':ui.kh[s]===2); }
     catch (e) { box.textContent = 'تعذر تحميل الشارت. تحقق من الرمز والاتصال.'; }
   },
   async liqload() {
