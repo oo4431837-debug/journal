@@ -697,7 +697,7 @@ const curve = (pts) => {
 function sessions(){const now=new Date(),sa=new Date(now.toLocaleString('en-US',{timeZone:'Asia/Riyadh'})),fmt=d=>d.toLocaleTimeString('ar-SA',{hour:'numeric',minute:'2-digit',hour12:true,timeZone:'Asia/Riyadh'});const defs=[['آسيا — طوكيو','Asia/Tokyo',9,18],['لندن','Europe/London',8,17],['نيويورك','America/New_York',8,17]];return defs.map(([n,tz,oh,ch])=>{const parts=new Intl.DateTimeFormat('en-GB',{timeZone:tz,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now),v=+parts.find(x=>x.type==='hour').value*60+(+parts.find(x=>x.type==='minute').value),on=v>=oh*60&&v<ch*60;const make=(h)=>{const q=new Intl.DateTimeFormat('en-CA',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now),get=k=>+q.find(x=>x.type===k).value,yy=get('year'),mm=get('month'),dd=get('day'),guess=Date.UTC(yy,mm-1,dd,h,0),op=new Intl.DateTimeFormat('en-GB',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(guess)),oy=+op.find(x=>x.type==='year').value,om=+op.find(x=>x.type==='month').value,od=+op.find(x=>x.type==='day').value,ohh=+op.find(x=>x.type==='hour').value,omi=+op.find(x=>x.type==='minute').value,offset=Date.UTC(oy,om-1,od,ohh,omi)-guess;return new Date(guess-offset);};return `<div class="card"><div class="row"><b>${n}</b><span class="tag ${on?'up':''}">${on?'مفتوحة':'مغلقة'}</span></div><div class="mut">محلياً: ${String(oh).padStart(2,'0')}:00 – ${String(ch).padStart(2,'0')}:00</div><div>السعودية: <b>${fmt(make(oh))} – ${fmt(make(ch))}</b></div></div>`;}).join('');}
 
 
-const APP_VERSION = "V21.1";
+const APP_VERSION = "V21.4";
 const ui = { tab: 'home', sub: 'trades', filter: 'all', del: null, chat: [], busy: false, scrollMap: {}, pendingScroll: null, c: { bal: 1000, risk: 1, entry: '', stop: '', fee: 0.05, lev: 5, mode: 'qty', size: '', tgt: '', dd: 20 } };
 const TABS = [['home', 'الرئيسية', '⌂'], ['ideas', 'الأفكار', '✦'], ['desk', 'المكتب', '▤'], ['ai', 'المستشار', '◉'], ['me', 'الملف', '☺']];
 
@@ -997,7 +997,7 @@ const views = {
     const growthPct = growthBase > 0 ? (cap.netAll / growthBase) * 100 : 0;
     const oi = (t) => `<div class="oi"><div class="row"><b>${esc(t.symbol)} <span class="tag ${t.side === 'long' ? 'up' : 'dn'}">${SIDE[t.side]}</span>${t.paper ? ' <span class="tag">افتراضي</span>' : ''}</b><span class="mut num">دخول ${f(t.entry, 6)} · وقف ${f(t.stop, 6)}</span></div><div class="live" data-lv="${t.id}">${liveHtml(t)}</div></div>`;
     return `<div class="row"><div><div class="mut">${h < 12 ? 'صباح الخير' : 'مساء الخير'}</div><b class="big">${esc(S.set.name || 'الجنرال الرقمي')}</b></div><div class="av">${esc((S.set.name || 'ج').slice(0, 2).toUpperCase())}</div></div>
-    <div style="height:10px"></div><section class="quick-home"><div class="row"><b>مركز التحكم</b><button class="s" data-a="appupdate" style="font-size:11px;white-space:normal">↻ تحديث المنصة لآخر إصدار · ${APP_VERSION}</button></div><div class="quick-grid">${[['pro','◆','الأدوات الاحترافية'],['scanner','⌕','ماسح الفرص'],['ideas','✦','الأفكار'],['watch','☆','المتابعة'],['charts','▥','الشارت'],['trades','▤','يوميات الصفقات'],['paper','▣','التجريبية'],['ideaperf','◫','أداء الأفكار'],['alerts','♧','التنبيهات'],['guard','⛨','إدارة المخاطر']].map(x=>`<button class="s quick-tile" data-a="open" data-k="${x[0]}"><b>${x[1]}</b><span>${x[2]}</span></button>`).join('')}</div></section>${mktBar()}<div class="cols"><div>
+    <div style="height:10px"></div><section class="quick-home"><div class="row"><b>مركز التحكم</b><button class="s" data-a="appupdate" style="font-size:11px;white-space:normal">↻ إصدار الملف الحالي: ${APP_VERSION} · تحديث الموقع لا يتم إلا بعد نشر الملف</button></div><div class="quick-grid">${[['pro','◆','الأدوات الاحترافية'],['scanner','⌕','ماسح الفرص'],['ideas','✦','الأفكار'],['watch','☆','المتابعة'],['charts','▥','الشارت'],['trades','▤','يوميات الصفقات'],['paper','▣','التجريبية'],['ideaperf','◫','أداء الأفكار'],['alerts','♧','التنبيهات'],['guard','⛨','إدارة المخاطر']].map(x=>`<button class="s quick-tile" data-a="open" data-k="${x[0]}"><b>${x[1]}</b><span>${x[2]}</span></button>`).join('')}</div></section>${mktBar()}<div class="cols"><div>
     <div class="card"><div class="row"><b>الصفقات المفتوحة <span class="mut num">(${opens.length})</span></b><span class="open-summary"><span class="mut">العائم </span><span id="lv-total">${totalHtml()}</span><span class="open-notional"><span class="mut">إجمالي حجم الصفقات المفتوحة: </span><span id="lv-notional">${openNotionalHtml()}</span></span></span></div>${opens.length ? opens.map(oi).join('') : '<div class="mut" style="margin-top:6px">لا صفقات مفتوحة.</div>'}</div>
     ${marketBlock()}
     </div><div>
@@ -1973,33 +1973,32 @@ function chartSvg(k) {
 function attachChartCrosshair(root) {
   const wrap=root.querySelector('[data-chart-wrap]'), svg=root.querySelector('[data-chart-svg]'), out=root.querySelector('[data-chart-readout]'), dataEl=root.querySelector('[data-chart-candles]');
   if(!wrap||!svg||!out||!dataEl)return;
-  let candles=[];try{candles=JSON.parse(dataEl.dataset.candles||'[]')}catch(e){}
-  if(!candles.length)return;
-  const vx=svg.querySelector('[data-cross-x]'),vy=svg.querySelector('[data-cross-y]'),priceLabel=svg.querySelector('[data-price-label]'),priceBg=svg.querySelector('[data-price-label-bg]');
-  const hi=Math.max(...candles.map(c=>c.h)),lo=Math.min(...candles.map(c=>c.l));
-  // A persistent floating readout is visible even on touch-only browsers.
-  const bubble=document.createElement('div');bubble.className='chart-floating-price';bubble.setAttribute('aria-live','off');wrap.appendChild(bubble);
-  const show=(clientX,clientY)=>{
-    const r=svg.getBoundingClientRect();if(!r.width||!r.height)return;
-    const x=Math.max(0,Math.min(300,(clientX-r.left)/r.width*300)),y=Math.max(0,Math.min(150,(clientY-r.top)/r.height*150));
+  let candles=[];try{candles=JSON.parse(dataEl.getAttribute('data-chart-candles')||'[]')}catch(e){console.error('Chart data',e)}
+  if(!candles.length){out.textContent='تعذر قراءة بيانات الشموع';return;}
+  const hi=Math.max(...candles.map(c=>c.h)),lo=Math.min(...candles.map(c=>c.l)),vx=svg.querySelector('[data-cross-x]'),vy=svg.querySelector('[data-cross-y]'),priceLabel=svg.querySelector('[data-price-label]'),priceBg=svg.querySelector('[data-price-label-bg]');
+  const digits=hi<1?Math.max(6,Math.min(10,Math.ceil(-Math.log10(hi||1))+4)):4;
+  const bubble=document.createElement('div');bubble.className='chart-floating-price';bubble.style.display='block';wrap.appendChild(bubble);
+  function showAt(x,y){
+    x=Math.max(0,Math.min(300,x));y=Math.max(0,Math.min(150,y));
     const idx=Math.max(0,Math.min(candles.length-1,Math.floor(x/300*candles.length))),c=candles[idx];
-    const hoverPrice=hi-(Math.max(4,Math.min(146,y))-4)/142*(hi-lo);
-    const precision=hi<1?Math.max(6,Math.min(10,Math.ceil(-Math.log10(hi||1))+4)):4;
-    const p=f(hoverPrice,precision);
-    out.innerHTML=`<b>${fmtDateTime(c.t)}</b><span class="tag">سعر المؤشر ${p}</span><span>فتح ${f(c.o,precision)}</span><span class="up">أعلى ${f(c.h,precision)}</span><span class="dn">أدنى ${f(c.l,precision)}</span><span>إغلاق <b>${f(c.c,precision)}</b></span>`;
-    bubble.textContent='السعر '+p+' | إغلاق الشمعة '+f(c.c,precision);
-    bubble.style.display='block';
-    const cx=(idx+.5)*(300/candles.length);vx.setAttribute('x1',cx);vx.setAttribute('x2',cx);vy.setAttribute('y1',y);vy.setAttribute('y2',y);
-    if(priceLabel&&priceBg){priceLabel.textContent=p;priceLabel.setAttribute('y',Math.max(9,Math.min(147,y+3)));priceBg.setAttribute('y',Math.max(0,Math.min(138,y-6)));priceLabel.setAttribute('opacity','1');priceBg.setAttribute('opacity','1');}
-  };
-  const move=ev=>{const pt=ev.touches?.[0]||ev.changedTouches?.[0]||ev;show(pt.clientX,pt.clientY);if(ev.type.startsWith('touch')&&ev.cancelable)ev.preventDefault()};
-  // Bind to wrapper as well as SVG: SVG pointer events are unreliable in some Android WebViews.
-  wrap.addEventListener('pointermove',move,{passive:true});wrap.addEventListener('pointerdown',move,{passive:true});
-  wrap.addEventListener('mousemove',move,{passive:true});wrap.addEventListener('touchstart',move,{passive:false});wrap.addEventListener('touchmove',move,{passive:false});
-  wrap.addEventListener('click',move,{passive:true});
+    const price=hi-(Math.max(4,Math.min(146,y))-4)/142*(hi-lo),formatted=f(price,digits);
+    out.innerHTML='<b>'+fmtDateTime(c.t)+'</b><span class="tag">سعر المؤشر: '+formatted+'</span><span>فتح '+f(c.o,digits)+'</span><span>أعلى '+f(c.h,digits)+'</span><span>أدنى '+f(c.l,digits)+'</span><span>إغلاق '+f(c.c,digits)+'</span>';
+    bubble.textContent='سعر المؤشر '+formatted+' | إغلاق الشمعة '+f(c.c,digits);
+    const cx=(idx+.5)*(300/candles.length);if(vx){vx.setAttribute('x1',cx);vx.setAttribute('x2',cx)}if(vy){vy.setAttribute('y1',y);vy.setAttribute('y2',y)}
+    if(priceLabel&&priceBg){priceLabel.textContent=formatted;priceLabel.setAttribute('y',Math.max(9,Math.min(147,y+3)));priceBg.setAttribute('y',Math.max(0,Math.min(138,y-6)));priceLabel.setAttribute('opacity','1');priceBg.setAttribute('opacity','1')}
+  }
+  function move(e){
+    const pt=e.touches?.[0]||e.changedTouches?.[0]||e;
+    if(!Number.isFinite(pt.clientX)||!Number.isFinite(pt.clientY))return;
+    const r=svg.getBoundingClientRect();if(!r.width||!r.height)return;
+    showAt((pt.clientX-r.left)*300/r.width,(pt.clientY-r.top)*150/r.height);
+    if(e.type==='touchmove'&&e.cancelable)e.preventDefault();
+  }
+  // Capture mouse movement on both the SVG and its surrounding chart, including WebViews.
+  for(const target of [svg,wrap])for(const type of ['pointermove','mousemove','pointerdown','click','touchstart','touchmove'])target.addEventListener(type,move,{passive:type!=='touchmove'});
   svg.style.cursor='crosshair';svg.style.touchAction='none';
-  // Show a real price immediately after loading; user can move to inspect any candle.
-  requestAnimationFrame(()=>{if(!wrap.isConnected)return;const r=svg.getBoundingClientRect();show(r.left+r.width*.985,r.top+r.height*.5)});
+  // Initial display is deterministic and does not rely on requestAnimationFrame or hover.
+  showAt(292,75);
 }
 
 async function loadWatchMarket() {
@@ -2027,7 +2026,7 @@ Object.assign(act, {
   async chload() {
     const s = ($('#ch-s').value || 'BTCUSDT').trim().toUpperCase(), iv = $('#ch-i').value || '1h', box = $('#ch'); if (!okSym(s)) { box.textContent = 'رمز غير صالح'; return; }
     const source=ui.ch.s===s?ui.ch.marketSource:null; ui.ch = { s, i: iv, marketSource:source };
-    try { const kk = source?await scanK(s,iv,300,source):await getK(s, iv, 300), k = kk.slice(-120), a = analyze(k), first = k[0].o, ia = indAll(kk); ia.intervalLabel = iv; box.innerHTML = `<div class="row"><b>${esc(s)} · ${iv}</b><b class="${cls(a.p - first)}">${f(a.p, 6)} · آخر شمعة مغلقة</b></div>${chartSvg(k)}<div class="mut">الأزرق EMA20 والبرتقالي EMA50 · اسحب بإصبعك أو حرّك المؤشر فوق الشموع لقراءة بيانات كل شمعة</div><div style="margin-top:8px">${sigTags(a)}</div><div class="row" style="margin-top:8px"><button class="s" data-a="wscan" data-s="${esc(s)}">فحص هذه العملة</button><button class="s" data-a="waddquick" data-s="${esc(s)}">إضافة للمتابعة</button></div>${indHtml(ia)}${row('أقرب دعم', lvl(a.sup))}${row('أقرب مقاومة', lvl(a.res))}${row('ATR', f(a.atr, 6))}`; attachChartCrosshair(box); mountDepth(box,s,source?source==='Binance Futures':ui.kh[s]===2); }
+    try { const kk = source?await scanK(s,iv,300,source):await getK(s, iv, 300), k = kk.slice(-120), a = analyze(k), first = k[0].o, ia = indAll(kk); ia.intervalLabel = iv; box.innerHTML = `<div class="row"><b>${esc(s)} · ${iv}</b><b class="${cls(a.p - first)}">${f(a.p, 6)} · آخر شمعة مغلقة</b></div>${chartSvg(k)}<div class="mut"><b>مؤشر الشارت V21.4:</b> يظهر السعر عند تحريك الماوس، وقراءة آخر شمعة تظهر فور التحميل. إذا لم تظهر عبارة V21.4 فالنسخة المنشورة قديمة.</div><div style="margin-top:8px">${sigTags(a)}</div><div class="row" style="margin-top:8px"><button class="s" data-a="wscan" data-s="${esc(s)}">فحص هذه العملة</button><button class="s" data-a="waddquick" data-s="${esc(s)}">إضافة للمتابعة</button></div>${indHtml(ia)}${row('أقرب دعم', lvl(a.sup))}${row('أقرب مقاومة', lvl(a.res))}${row('ATR', f(a.atr, 6))}`; attachChartCrosshair(box); mountDepth(box,s,source?source==='Binance Futures':ui.kh[s]===2); }
     catch (e) { box.textContent = 'تعذر تحميل الشارت. تحقق من الرمز والاتصال.'; }
   },
   async liqload() {
