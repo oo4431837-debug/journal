@@ -190,7 +190,7 @@ html,body,main,#v,#sheet,.card,.cards,.cols,.grid,.gf,.mbar,.seg,.row,.li,.wrap,
  .sheet{width:100%;max-width:100%;overflow-x:hidden}
  .watch-item,.watch-table,.opp-grid,.scan-results{max-width:100%;min-width:0}
 }
-</style>
+.chart-interactive{position:relative;max-width:100%}.chart-interactive svg{width:100%;max-width:100%;display:block;pointer-events:auto}.chart-floating-price{display:none;position:absolute;top:52px;left:8px;z-index:10;padding:5px 8px;border:1px solid var(--ac);border-radius:7px;background:#071426;color:#fff;font-size:12px;direction:rtl;pointer-events:none;max-width:calc(100% - 16px);box-sizing:border-box;white-space:normal}.chart-readout{min-height:35px} </style>
 </head>
 <body>
 <header id="top"></header>
@@ -1973,18 +1973,35 @@ function chartSvg(k) {
 function attachChartCrosshair(root) {
   const wrap=root.querySelector('[data-chart-wrap]'), svg=root.querySelector('[data-chart-svg]'), out=root.querySelector('[data-chart-readout]'), dataEl=root.querySelector('[data-chart-candles]');
   if(!wrap||!svg||!out||!dataEl)return;
-  let candles=[]; try{candles=JSON.parse(dataEl.dataset.candles||'[]')}catch(e){}
-  const vx=svg.querySelector('[data-cross-x]'), vy=svg.querySelector('[data-cross-y]'), priceLabel=svg.querySelector('[data-price-label]'), priceBg=svg.querySelector('[data-price-label-bg]');
+  let candles=[];try{candles=JSON.parse(dataEl.dataset.candles||'[]')}catch(e){}
+  if(!candles.length)return;
+  const vx=svg.querySelector('[data-cross-x]'),vy=svg.querySelector('[data-cross-y]'),priceLabel=svg.querySelector('[data-price-label]'),priceBg=svg.querySelector('[data-price-label-bg]');
   const hi=Math.max(...candles.map(c=>c.h)),lo=Math.min(...candles.map(c=>c.l));
-  const update=(ev)=>{if(!candles.length)return; if(ev.cancelable)ev.preventDefault(); const pt=ev.changedTouches&&ev.changedTouches.length?ev.changedTouches[0]:ev; const r=svg.getBoundingClientRect(), x=Math.max(0,Math.min(300,(pt.clientX-r.left)/r.width*300)), y=Math.max(0,Math.min(150,(pt.clientY-r.top)/r.height*150)), idx=Math.max(0,Math.min(candles.length-1,Math.floor(x/300*candles.length))), c=candles[idx]; if(!c)return; const hoverPrice=hi-(Math.max(4,Math.min(146,y))-4)/142*(hi-lo); out.innerHTML=`<b>${fmtDateTime(c.t)}</b><span class="tag">سعر المؤشر ${f(hoverPrice,6)}</span><span>فتح ${f(c.o,6)}</span><span class="up">أعلى ${f(c.h,6)}</span><span class="dn">أدنى ${f(c.l,6)}</span><span>إغلاق <b>${f(c.c,6)}</b></span>`; const cx=(idx+.5)*(300/candles.length); vx.setAttribute('x1',cx);vx.setAttribute('x2',cx);vy.setAttribute('y1',y);vy.setAttribute('y2',y); if(priceLabel&&priceBg){priceLabel.textContent=f(hoverPrice,6);priceLabel.setAttribute('y',Math.max(9,Math.min(147,y+3)));priceBg.setAttribute('y',Math.max(0,Math.min(138,y-6)));priceLabel.setAttribute('opacity','1');priceBg.setAttribute('opacity','1');}};
-  svg.style.touchAction='none'; svg.style.cursor='crosshair';
-  svg.addEventListener('pointerdown',(ev)=>{if(ev.cancelable)ev.preventDefault();try{svg.setPointerCapture(ev.pointerId)}catch(e){}update(ev)},{passive:false});
-  svg.addEventListener('pointermove',update,{passive:false});
-  svg.addEventListener('mousemove',update,{passive:false});
-  svg.addEventListener('pointerup',update,{passive:false});
-  svg.addEventListener('touchstart',update,{passive:false}); svg.addEventListener('touchmove',update,{passive:false});
-  svg.addEventListener('pointerleave',()=>{out.innerHTML='<b>حرّك المؤشر فوق الشموع</b><span>سعر المؤشر والوقت وبيانات OHLC ستظهر هنا</span>';vx.setAttribute('x1',0);vx.setAttribute('x2',0);vy.setAttribute('y1',0);vy.setAttribute('y2',0);if(priceLabel)priceLabel.setAttribute('opacity','0');if(priceBg)priceBg.setAttribute('opacity','0');});
+  // A persistent floating readout is visible even on touch-only browsers.
+  const bubble=document.createElement('div');bubble.className='chart-floating-price';bubble.setAttribute('aria-live','off');wrap.appendChild(bubble);
+  const show=(clientX,clientY)=>{
+    const r=svg.getBoundingClientRect();if(!r.width||!r.height)return;
+    const x=Math.max(0,Math.min(300,(clientX-r.left)/r.width*300)),y=Math.max(0,Math.min(150,(clientY-r.top)/r.height*150));
+    const idx=Math.max(0,Math.min(candles.length-1,Math.floor(x/300*candles.length))),c=candles[idx];
+    const hoverPrice=hi-(Math.max(4,Math.min(146,y))-4)/142*(hi-lo);
+    const precision=hi<1?Math.max(6,Math.min(10,Math.ceil(-Math.log10(hi||1))+4)):4;
+    const p=f(hoverPrice,precision);
+    out.innerHTML=`<b>${fmtDateTime(c.t)}</b><span class="tag">سعر المؤشر ${p}</span><span>فتح ${f(c.o,precision)}</span><span class="up">أعلى ${f(c.h,precision)}</span><span class="dn">أدنى ${f(c.l,precision)}</span><span>إغلاق <b>${f(c.c,precision)}</b></span>`;
+    bubble.textContent='السعر '+p+' | إغلاق الشمعة '+f(c.c,precision);
+    bubble.style.display='block';
+    const cx=(idx+.5)*(300/candles.length);vx.setAttribute('x1',cx);vx.setAttribute('x2',cx);vy.setAttribute('y1',y);vy.setAttribute('y2',y);
+    if(priceLabel&&priceBg){priceLabel.textContent=p;priceLabel.setAttribute('y',Math.max(9,Math.min(147,y+3)));priceBg.setAttribute('y',Math.max(0,Math.min(138,y-6)));priceLabel.setAttribute('opacity','1');priceBg.setAttribute('opacity','1');}
+  };
+  const move=ev=>{const pt=ev.touches?.[0]||ev.changedTouches?.[0]||ev;show(pt.clientX,pt.clientY);if(ev.type.startsWith('touch')&&ev.cancelable)ev.preventDefault()};
+  // Bind to wrapper as well as SVG: SVG pointer events are unreliable in some Android WebViews.
+  wrap.addEventListener('pointermove',move,{passive:true});wrap.addEventListener('pointerdown',move,{passive:true});
+  wrap.addEventListener('mousemove',move,{passive:true});wrap.addEventListener('touchstart',move,{passive:false});wrap.addEventListener('touchmove',move,{passive:false});
+  wrap.addEventListener('click',move,{passive:true});
+  svg.style.cursor='crosshair';svg.style.touchAction='none';
+  // Show a real price immediately after loading; user can move to inspect any candle.
+  requestAnimationFrame(()=>{if(!wrap.isConnected)return;const r=svg.getBoundingClientRect();show(r.left+r.width*.985,r.top+r.height*.5)});
 }
+
 async function loadWatchMarket() {
   if(!LIVE||ui.page!=='watch'||!S.watch.length)return;
   const syms=[...new Set(S.watch.map(w=>w.symbol))];
