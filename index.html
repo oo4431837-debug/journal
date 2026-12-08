@@ -1089,7 +1089,7 @@ const views = {
     const lk = (k, t, sub) => `<div class="li" data-a="open" data-k="${k}"><div style="flex:1"><b>${t}</b><div class="mut">${sub}</div></div><span class="mut">‹</span></div>`;
     let snaps = []; try { snaps = JSON.parse(localStorage.getItem('tic_snaps') || '[]'); } catch (e) {}
     const bgState = S.set.bgData ? 'مفعّلة من المعرض ✓' : (S.set.bgUrl ? 'مفعّلة عبر رابط ✓' : 'الافتراضية');
-    return `<div class="gr-profile-head"><div class="gr-emblem">G</div><h2>مقر جنرال رقمي</h2><p>هوية القائد · الإعدادات · سجل التطوير</p><p>الانضباط قوتي، والبيانات سلاحي، والتطوير مهمتي.</p><div style="text-align:center;margin-top:10px"><span class="gr-rank">⛨ كشاف السوق · رتبة البداية</span></div></div><div class="gr-profile-links"><button type="button" onclick="document.getElementById('gr-security-panel')?.closest('.card')?.scrollIntoView({behavior:'smooth'})">🔐 الأمان والدخول<small>PIN وقفل هذا الجهاز</small></button><button type="button" onclick="document.getElementById('platform-storage-card')?.scrollIntoView({behavior:'smooth'})">💾 خزينة البيانات<small>السعة والنسخ الاحتياطي</small></button><button type="button" data-a="open" data-k="ach">🏅 سجل الأوسمة<small>إنجازات قابلة للقياس</small></button><button type="button" onclick="grShowSplash(true)">🛡️ شاشة القيادة<small>معاينة الافتتاح والصوت</small></button></div><div class="card hl"><div class="row"><div class="av">${esc((S.set.name || 'ج').slice(0, 2).toUpperCase())}</div><div style="flex:1"><label>الاسم<input data-prof="name" value="${esc(S.set.name)}" placeholder="الجنرال الرقمي"></label></div></div></div>
+    return `<div class="gr-profile-head"><div class="gr-emblem">G</div><h2>مقر جنرال رقمي</h2><p>هوية القائد · الإعدادات · سجل التطوير</p><p>الانضباط قوتي، والبيانات سلاحي، والتطوير مهمتي.</p><div style="text-align:center;margin-top:10px"><span class="gr-rank">⛨ كشاف السوق · رتبة البداية</span></div></div><div class="gr-profile-links"><button type="button" onclick="document.getElementById('gr-security-panel')?.closest('.card')?.scrollIntoView({behavior:'smooth'})">🔐 الأمان والدخول<small>PIN وقفل هذا الجهاز</small></button><button type="button" onclick="document.getElementById('platform-storage-card')?.scrollIntoView({behavior:'smooth'})">💾 خزينة البيانات<small>السعة والنسخ الاحتياطي</small></button><button type="button" data-a="open" data-k="ach">🏅 سجل الأوسمة<small>إنجازات قابلة للقياس</small></button><button type="button" onclick="document.getElementById('gr-settings-panel')?.scrollIntoView({behavior:'smooth'})">⚙️ الإعدادات<small>الصوت والافتتاح والإشعارات والأمان</small></button></div><div class="card hl"><div class="row"><div class="av">${esc((S.set.name || 'ج').slice(0, 2).toUpperCase())}</div><div style="flex:1"><label>الاسم<input data-prof="name" value="${esc(S.set.name)}" placeholder="الجنرال الرقمي"></label></div></div></div>
     <div class="card"><div class="row"><b>خلفية التطبيق والمظهر</b><span class="tag">${bgState}</span></div><div class="mut">خلفية داكنة مائلة للأزرق خلف الكروت دون التأثير على وضوح البيانات.</div>
     ${seg([['dark', 'داكن مائل للأزرق'], ['light', 'نهاري']], S.set.theme === 'light' ? 'light' : 'dark', 'theme')}
     <button class="p" style="margin-top:8px" data-a="pickbg">📷 اختيار صورة من المعرض تلقائياً</button>
@@ -1103,6 +1103,15 @@ const views = {
     <div style="height:9px;background:var(--line,#28384a);border-radius:20px;overflow:hidden;margin-top:12px"><div id="storage-meter" style="width:0%;height:100%;background:var(--accent,#2dd6a4)"></div></div>
     <div class="mut" id="storage-detail" style="margin-top:7px">قد تشمل المساحة بيانات أخرى للموقع؛ الأرقام تقديرية وتختلف حسب المتصفح.</div>
     <div class="mut" style="margin-top:6px">مسح بيانات الموقع أو حذف المتصفح قد يمسح السجلات. احتفظ بنسخة JSON دورية من مفكرة التوقعات.</div></div>
+    <div class="card" id="gr-settings-panel"><h3>⚙️ إعدادات مركز القيادة</h3>
+    <p class="mut">كل الخيارات محفوظة على هذا الجهاز فقط، ويمكن تغييرها في أي وقت.</p>
+    <div class="row" style="margin:12px 0"><label for="gr-setting-splash">إظهار شعار الافتتاح عند تشغيل المنصة</label><input id="gr-setting-splash" type="checkbox" style="width:auto" onchange="grUpdateSetting('show',this.checked)"></div>
+    <div class="row" style="margin:12px 0"><label for="gr-setting-sound">تشغيل نغمة الافتتاح (إذا سمح المتصفح)</label><input id="gr-setting-sound" type="checkbox" style="width:auto" onchange="grUpdateSetting('sound',this.checked)"></div>
+    <div class="row" style="margin:12px 0"><label for="gr-setting-duration">مدة عرض الشعار</label><select id="gr-setting-duration" onchange="grUpdateSetting('duration',Number(this.value))" style="width:auto"><option value="1500">1.5 ثانية</option><option value="2500">2.5 ثانية</option><option value="4000">4 ثوانٍ</option></select></div>
+    <div class="row"><button class="s" type="button" onclick="grShowSplash(true)">معاينة شاشة الافتتاح</button><button class="s" type="button" onclick="grTestOpeningSound()">تجربة الصوت</button></div>
+    <p class="mut" style="margin-top:9px">بعض المتصفحات تمنع الصوت التلقائي قبل أول تفاعل مع التطبيق؛ المعاينة أو تجربة الصوت بالضغط تسمحان بسماعه غالبًا.</p>
+    <details style="margin-top:12px"><summary>🔔 إعدادات الإشعارات</summary><p class="mut">توجد خيارات الإشعارات أسفل الملف الشخصي، ويمكن تعديلها مستقلة عن الافتتاح.</p></details>
+    <details style="margin-top:8px"><summary>🔐 إعدادات الأمان</summary><p class="mut">خيارات PIN والقفل المحلي موجودة في القسم التالي.</p></details></div>
     <div class="card"><h3>🔐 الأمان والدخول — هذا الجهاز فقط</h3><p class="mut">قفل محلي برمز PIN. لا يشفر قاعدة البيانات ولا يمنع الوصول للبيانات من أدوات المتصفح؛ لا تعتبره حماية لحسابات سحابية.</p><div id="gr-security-panel"></div><div class="row"><button class="p" type="button" onclick="grSetupPin()">تعيين / تغيير PIN</button><button class="s" type="button" onclick="grLockNow()">قفل الآن</button><button class="s" type="button" onclick="grDisablePin()">إلغاء القفل</button></div><div class="mut" style="margin-top:8px">البصمة/الوجه: يلزم خادم تحقق آمن لـ Passkeys. لا نعرض زر بصمة وهميًا في نسخة GitHub Pages الثابتة.</div></div><div class="card"><b>الإنجازات</b>${lk('ach', 'الشارات والإنجازات', achievements().filter((a) => a[1]).length + ' من ' + achievements().length)}</div>
     <div class="card"><b>الإشعارات</b>${tg('ideas', 'تنبيهات الأفكار')}${tg('offers', 'العروض')}${tg('community', 'تحديثات المجتمع')}<div class="mut">تُحفظ تفضيلاتك الآن، ويبدأ الإرسال الفعلي عند ربط الخادم.</div></div>
     ${installCard()}<div class="card"><b>الحفظ والدمج والنسخ الاحتياطي</b><div class="mut">${synced ? 'بياناتك محفوظة في حسابك وتظهر على أي جهاز تفتح منه الصفحة.' : 'الاستيراد هنا يدمج فوق بياناتك الحالية بدون حذف القديم، ويحفظ نسخة احتياطية تلقائية.'}</div>
@@ -3731,23 +3740,24 @@ if (LIVE) { tick(true); setInterval(tick, 5000); let quoteBusy=false; setInterva
 <script>
 (()=>{const b=document.getElementById('manualRotate');if(!matchMedia('(pointer:coarse)').matches)return;let landscape=false;const show=()=>{b.style.display='block';};show();b.onclick=async()=>{try{if(!document.fullscreenElement&&document.documentElement.requestFullscreen)await document.documentElement.requestFullscreen();if(!screen.orientation?.lock)throw Error();await screen.orientation.lock(landscape?'portrait':'landscape');landscape=!landscape;}catch(e){alert('المتصفح لا يدعم تثبيت اتجاه الشاشة هنا؛ استخدم إعدادات الجهاز.');}};})();
 </script>
-<!-- General Raqami P1.7 commander splash: sound only on explicit user gesture -->
-<div id="gr-splash" role="dialog" aria-modal="true" aria-label="افتتاح جنرال رقمي" aria-hidden="true"><div class="gr-splash-inner"><div class="gr-emblem">G</div><h1>جنرال رقمي</h1><p>مركز القيادة الرقمية</p><p>الانضباط قوتي · البيانات سلاحي · التطوير مهمتي</p><div><button class="primary" id="gr-enter">دخول مركز القيادة</button><button id="gr-splash-skip">تخطي</button></div><div style="margin-top:13px"><label><input id="gr-sound-enabled" type="checkbox"> صوت افتتاح اختياري</label></div><div style="margin-top:10px"><label><input id="gr-splash-next" type="checkbox" checked> إظهار شاشة الافتتاح عند فتح المنصة</label></div><p style="font-size:11px">الصوت لا يعمل تلقائيًا؛ يُشغَّل عند الضغط على دخول فقط، إذا فعّلته.</p></div></div>
+<!-- General Raqami commander: automatic timed splash; preferences live in Profile > Settings -->
+<div id="gr-splash" role="status" aria-label="افتتاح جنرال رقمي" aria-hidden="true"><div class="gr-splash-inner"><div class="gr-emblem">G</div><h1>جنرال رقمي</h1><p>مركز القيادة الرقمية</p><p>الانضباط قوتي · البيانات سلاحي · التطوير مهمتي</p></div></div>
 <script>
 (function(){
- const KEY='gr_commander_splash_prefs_v1';let prefs={show:true,sound:false};
- try{const old=JSON.parse(localStorage.getItem(KEY)||'null');if(old&&typeof old==='object')prefs={show:old.show!==false,sound:old.sound===true};}catch(e){}
- const el=document.getElementById('gr-splash'),sound=document.getElementById('gr-sound-enabled'),next=document.getElementById('gr-splash-next');
- sound.checked=prefs.sound;next.checked=prefs.show;
- function store(){prefs={show:next.checked,sound:sound.checked};try{localStorage.setItem(KEY,JSON.stringify(prefs));}catch(e){}}
- function hide(){store();el.classList.remove('show');el.setAttribute('aria-hidden','true');}
+ const KEY='gr_commander_splash_prefs_v1';
+ let prefs={show:true,sound:true,duration:2500},timer=null;
+ try{const old=JSON.parse(localStorage.getItem(KEY)||'null');if(old&&typeof old==='object'){prefs.show=old.show!==false;prefs.sound=old.sound!==false;prefs.duration=[1500,2500,4000].includes(+old.duration)?+old.duration:2500;}}catch(e){}
+ function store(){try{localStorage.setItem(KEY,JSON.stringify(prefs));}catch(e){}}
+ function syncControls(){const a=document.getElementById('gr-setting-splash'),b=document.getElementById('gr-setting-sound'),c=document.getElementById('gr-setting-duration');if(a)a.checked=prefs.show;if(b)b.checked=prefs.sound;if(c)c.value=String(prefs.duration);}
+ window.grUpdateSetting=function(key,value){if(!['show','sound','duration'].includes(key))return;prefs[key]=value;store();syncControls();};
+ function hide(){const el=document.getElementById('gr-splash');if(el){el.classList.remove('show');el.setAttribute('aria-hidden','true');}}
  function tone(){try{const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;const ctx=new AC();const t=ctx.currentTime;[[392,0,.13],[523.25,.15,.13],[659.25,.30,.23]].forEach(([freq,delay,dur])=>{const o=ctx.createOscillator(),g=ctx.createGain();o.type='sine';o.frequency.value=freq;g.gain.setValueAtTime(.0001,t+delay);g.gain.exponentialRampToValueAtTime(.055,t+delay+.025);g.gain.exponentialRampToValueAtTime(.0001,t+delay+dur);o.connect(g).connect(ctx.destination);o.start(t+delay);o.stop(t+delay+dur+.02);});setTimeout(()=>ctx.close().catch(()=>{}),1100);}catch(e){}}
- document.getElementById('gr-enter').addEventListener('click',()=>{if(sound.checked)tone();hide();});
- document.getElementById('gr-splash-skip').addEventListener('click',hide);
- sound.addEventListener('change',store);next.addEventListener('change',store);
- window.grShowSplash=function(manual){if(!manual&&!prefs.show)return;el.classList.add('show');el.setAttribute('aria-hidden','false');};
- // Show only after the app is initialized; never play audio automatically.
- window.addEventListener('load',()=>{setTimeout(()=>{if(prefs.show)window.grShowSplash(false);},300);},{once:true});
+ window.grTestOpeningSound=tone;
+ window.grShowSplash=function(manual=false){const el=document.getElementById('gr-splash');if(!el||(!manual&&!prefs.show))return;clearTimeout(timer);el.classList.add('show');el.setAttribute('aria-hidden','false');if(prefs.sound)tone();timer=setTimeout(hide,prefs.duration);};
+ // Settings panel is recreated by the app renderer.
+ const observer=new MutationObserver(()=>{const c=document.getElementById('gr-setting-duration');if(c&&c.dataset.grSynced!=='1'){syncControls();c.dataset.grSynced='1';}});
+ observer.observe(document.body,{childList:true,subtree:true});
+ window.addEventListener('load',()=>{syncControls();setTimeout(()=>window.grShowSplash(false),120);},{once:true});
 })();
 </script>
 </body>
