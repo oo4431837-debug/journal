@@ -3523,25 +3523,20 @@ function hzDuration(ms){
  return sec+' ثانية';
 }
 function hzMotion(k,feat,ticker){
- const candles=k.slice(-31,-1);if(candles.length<20)return {pass:false,reason:'بيانات غير كافية'};
- const close=candles.at(-1).c;if(!(close>0))return {pass:false,reason:'سعر غير صالح'};
- const changes=candles.slice(1).map((x,i)=>Math.abs(x.c-candles[i].c)/candles[i].c*100);
- const mean=changes.reduce((a,b)=>a+b,0)/changes.length;
- const max=Math.max(...changes);
+ const candles=k.slice(0,-1).slice(-200);if(candles.length<180)return {pass:false,reason:'بيانات غير كافية'};
+ const moves=candles.slice(1).map((x,i)=>Math.abs(Math.log(x.c/candles[i].c))*100).filter(Number.isFinite);
+ const mean=moves.reduce((a,b)=>a+b,0)/moves.length,max=Math.max(...moves);
  const range=candles.reduce((a,x)=>a+(x.h-x.l)/x.c*100,0)/candles.length;
- const quote=+ticker.quoteVolume||0,change24=Math.abs(+ticker.priceChangePercent||0);
- // Thresholds are experimental and should be calibrated by timeframe and market.
- let level='balanced';
- if(mean<0.10||range<0.18)level='quiet';
- else if(max>Math.max(7,mean*7)||change24>35||mean>5)level='extreme';
- else if(mean<0.55&&range<1.3)level='conservative';
- else if(mean>1.65||range>3.8)level='active';
+ const recent=moves.slice(-20),recentMean=recent.reduce((a,b)=>a+b,0)/recent.length;
+ const q20=hzQuantile(moves,.2),q80=hzQuantile(moves,.8),q95=hzQuantile(moves,.95);
+ const quote=+ticker.quoteVolume||0;
+ let level=recentMean<q20*.8?'quiet':recentMean>q80*1.7||recent.some(v=>v>q95*2)?'extreme':recentMean<mean*.8?'conservative':recentMean>mean*1.3?'active':'balanced';
  const pass=quote>=1000000&&level!=='quiet'&&level!=='extreme';
- const reason=quote<1000000?'سيولة منخفضة':level==='quiet'?'حركة خاملة':level==='extreme'?'تقلب حاد وغير منتظم':'مناسب';
- const quality=Math.log10(Math.max(1,quote))*3+Math.min(12,mean*4)-Math.max(0,max-mean*4)*2;
+ const reason=quote<1000000?'سيولة منخفضة':level==='quiet'?'حركة خاملة نسبيًا':level==='extreme'?'تقلب حاد نسبيًا':'مناسب';
+ const quality=Math.log10(Math.max(1,quote))*3+Math.min(12,recentMean*4)-Math.max(0,max-mean*4)*2;
  return {pass,reason,level,quality,mean,max,range,quote};
 }
-function hzMotionLabel(x){return ({conservative:'محافظ',balanced:'متوازن',active:'نشط'})[x]||'غير مصنف';}
+function hzMotionLabel(x){return ({conservative:'محافظ',balanced:'متوازن',active:'نشط',quiet:'خامل',extreme:'حاد'})[x]||'غير مصنف';}
 function hzDeleteOne(id){const r=hz.records.find(x=>x.id===id);if(!r)return;if(!confirm('حذف توقع '+r.s+' ('+r.tf+') نهائيًا من المفكرة؟\nيمكنك تصدير نسخة احتياطية أولًا.'))return;hz.records=hz.records.filter(x=>x.id!==id);hzStore();render();}
 function hzStartFresh(){
  if(!hz.records.length){alert('مفكرة التوقعات فارغة بالفعل.');return;}
@@ -3636,24 +3631,44 @@ function hzCandleDir(expected,open,atr){
  return expected>open+tolerance?'up':expected<open-tolerance?'down':'flat';
 }
 function hzDirText(dir){return dir==='up'?'▲ صاعد':dir==='down'?'▼ هابط':'▬ شبه محايد';}
+// Candle-close engine v2: historical closed candles only; no server or external model.
+function hzQuantile(values,q){const a=values.filter(Number.isFinite).sort((x,y)=>x-y);if(!a.length)return NaN;const pos=(a.length-1)*q,i=Math.floor(pos);return a[i]+(a[Math.min(i+1,a.length-1)]-a[i])*(pos-i);}
 function hzFeatures(k){
- const live=k.at(-1),prev=k.slice(0,-1);if(!live||prev.length<50)return null;
- const close=prev.at(-1).c,returns=prev.slice(-16).map((x,i,a)=>i?Math.log(x.c/a[i-1].c):0);
- const momentum=returns.slice(-5).reduce((a,b)=>a+b,0),mean=returns.reduce((a,b)=>a+b,0)/returns.length;
- const vol=Math.sqrt(returns.reduce((a,b)=>a+(b-mean)**2,0)/returns.length)||.0001;
- const vols=prev.slice(-20).map(x=>x.v),avgV=vols.reduce((a,b)=>a+b,0)/vols.length||1;
- const progress=Math.max(0,Math.min(1,(Date.now()-live.t)/(live.ct-live.t+1)));
- const body=(live.c-live.o)/live.o,emaFast=prev.slice(-9).reduce((a,b)=>a+b.c,0)/9,emaSlow=prev.slice(-21).reduce((a,b)=>a+b.c,0)/21;
- const trend=(emaFast-emaSlow)/close,z=Math.max(-3,Math.min(3,.45*body/vol+.35*momentum/(vol*Math.sqrt(5))+.2*trend/vol));
- const atr=(prev.slice(-14).reduce((a,x)=>a+(x.h-x.l),0)/14)||close*.01;
- const remaining=Math.sqrt(Math.max(.03,1-progress)),spread=atr*remaining,expected=live.c+z*.12*spread;
- // Direction and the displayed 0-100 indicator MUST refer to the same forecast.
- const dir=hzCandleDir(expected,live.o,atr);
- const index=dir==='flat'?50:Math.round(Math.max(1,Math.min(99,50+45*Math.tanh((expected-live.o)/Math.max(atr*.4,live.o*.00001)))));
- return {live,progress,dir,index,expected,low:Math.max(.00000001,expected-spread),high:expected+spread,volr:live.v/avgV,atr,trend:trend>0?'صاعد':trend<0?'هابط':'محايد',close};
+ const live=k.at(-1),prev=k.slice(0,-1);if(!live||prev.length<200||!(live.o>0&&live.c>0))return null;
+ const progress=Math.max(0,Math.min(1,(Date.now()-live.t)/Math.max(1,live.ct-live.t))),remaining=Math.max(0,1-progress);
+ const bars=prev.slice(-200),returns=[],trueRanges=[];
+ for(let i=1;i<bars.length;i++){
+  const a=bars[i],prior=bars[i-1];if(!(a.c>0&&prior.c>0))continue;
+  returns.push(Math.log(a.c/prior.c));
+  trueRanges.push(Math.max(a.h-a.l,Math.abs(a.h-prior.c),Math.abs(a.l-prior.c)));
+ }
+ if(returns.length<180)return null;
+ const atr14=trueRanges.slice(-14).reduce((a,b)=>a+b,0)/14;
+ const atr28=trueRanges.slice(-28).reduce((a,b)=>a+b,0)/28;
+ const absR=returns.map(Math.abs),typical=hzQuantile(absR,.5),p80=hzQuantile(absR,.8);
+ // EWMA volatility with a 20-bar half-life, avoiding an unbounded historic regime.
+ const decay=Math.exp(Math.log(.5)/20);let variance=returns[0]**2;
+ for(const r of returns.slice(1))variance=decay*variance+(1-decay)*r*r;
+ const sigma=Math.sqrt(variance),robustSigma=typical/0.67449;
+ const scale=Math.max(1e-8,Math.min(sigma*1.6,Math.max(sigma*.65,robustSigma||sigma)));
+ const currentBody=Math.log(live.c/live.o),momentum=returns.slice(-5).reduce((a,b)=>a+b,0)/5;
+ const fast=bars.slice(-9).reduce((a,b)=>a+b.c,0)/9,slow=bars.slice(-21).reduce((a,b)=>a+b.c,0)/21;
+ const trend=(fast-slow)/bars.at(-1).c;
+ // Conservative drift: most of the current candle's move is already observed.
+ const drift=Math.max(-scale,Math.min(scale,.25*momentum+.10*trend));
+ const expected=live.c*Math.exp(drift*remaining);
+ // Intervals describe remaining close-to-close uncertainty, not the entire high-low wick range.
+ const width=Math.max(live.c*scale*Math.sqrt(remaining),live.c*1e-7);
+ const q50=.67449,q80=1.28155;
+ const low=Math.max(1e-10,expected*Math.exp(-q80*width/live.c)),high=expected*Math.exp(q80*width/live.c);
+ const low50=Math.max(1e-10,expected*Math.exp(-q50*width/live.c)),high50=expected*Math.exp(q50*width/live.c);
+ const dir=hzCandleDir(expected,live.o,atr14);
+ const index=dir==='flat'?50:Math.round(Math.max(1,Math.min(99,50+45*Math.tanh((expected-live.o)/Math.max(atr14*.4,live.o*.00001)))));
+ const vols=bars.slice(-20).map(x=>x.v),avgV=vols.reduce((a,b)=>a+b,0)/vols.length||1;
+ return {live,progress,dir,index,expected,low,high,low50,high50,volr:live.v/avgV,atr:atr14,atr28,volatility:scale,trend:trend>0?'صاعد':trend<0?'هابط':'محايد',close:bars.at(-1).c,historyCount:bars.length,engine:'EWMA-ATR-v2'};
 }
-async function hzK(s,tf,market){const base=proBase(market);const raw=await tmo(base+'klines?symbol='+encodeURIComponent(s)+'&interval='+tf+'&limit=100',12000);if(!Array.isArray(raw))throw Error('بيانات الشموع غير متاحة');return toK(raw);}
-function hzSavePrediction(s,tf,market,features,motion){const c=features.live,id=[market,s,tf,c.t,HZ_VERSION].join(':');if(hz.records.some(x=>x.id===id))return false;hz.records.push({id,s,tf,market,model:HZ_VERSION,scanRunId:hz.currentRunId||null,created:Date.now(),candleStart:c.t,candleEnd:c.ct,open:c.o,atPrice:c.c,index:features.index,dir:features.dir,expected:features.expected,low:features.low,high:features.high,progress:features.progress,neutralTolerance:Math.max(Math.abs(+c.o||0)*0.000001,Math.abs(+features.atr||0)*0.03),volumeRatio:features.volr,trend:features.trend,motionLevel:motion?.level||'unclassified',motionMetrics:motion?{mean:motion.mean,max:motion.max,range:motion.range,quote:motion.quote}:null,status:'pending'});hzStore();return true;}
+async function hzK(s,tf,market){const base=proBase(market);const raw=await tmo(base+'klines?symbol='+encodeURIComponent(s)+'&interval='+tf+'&limit=501',12000);if(!Array.isArray(raw))throw Error('بيانات الشموع غير متاحة');return toK(raw);}
+function hzSavePrediction(s,tf,market,features,motion){const c=features.live,id=[market,s,tf,c.t,HZ_VERSION].join(':');if(hz.records.some(x=>x.id===id))return false;hz.records.push({id,s,tf,market,model:HZ_VERSION,scanRunId:hz.currentRunId||null,created:Date.now(),candleStart:c.t,candleEnd:c.ct,open:c.o,atPrice:c.c,index:features.index,dir:features.dir,expected:features.expected,low:features.low,high:features.high,progress:features.progress,neutralTolerance:Math.max(Math.abs(+c.o||0)*0.000001,Math.abs(+features.atr||0)*0.03),volumeRatio:features.volr,trend:features.trend,forecastEngine:features.engine||'legacy',range50Low:features.low50??null,range50High:features.high50??null,historyCount:features.historyCount??null,motionLevel:motion?.level||'unclassified',motionMetrics:motion?{mean:motion.mean,max:motion.max,range:motion.range,quote:motion.quote}:null,status:'pending'});hzStore();return true;}
 async function hzCheckSettled(){const pending=hz.records.filter(x=>x.status==='pending'&&x.candleEnd<Date.now()-1500);if(!pending.length)return;const groups=new Map();for(const r of pending){const key=r.market+'|'+r.s+'|'+r.tf;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(r);}for(const [key,rows] of groups){const r=rows[0];try{const k=await hzK(r.s,r.tf,r.market);for(const x of rows){const candle=k.find(v=>v.t===x.candleStart&&v.ct<Date.now());if(!candle){if(Date.now()-x.candleEnd>hzPeriod(x.tf)*110)x.status='unverified';continue;}x.actual=candle.c;const tol=Number.isFinite(+x.neutralTolerance)?+x.neutralTolerance:Math.abs(+candle.o||0)*0.000001;x.actualDir=candle.c>candle.o+tol?'up':candle.c<candle.o-tol?'down':'flat';x.correct=x.actualDir===x.dir;x.inRange=candle.c>=x.low&&candle.c<=x.high;x.errorPct=Math.abs(x.expected-candle.c)/candle.c*100;x.status='resolved';}}catch(e){hz.msg='بعض نتائج المفكرة تنتظر الاتصال بالبيانات.';}}hzStore();}
 function hzSyncCompleted(){
  const active=[];let completed=0;
@@ -3920,7 +3935,7 @@ return tabs+`<div class="hz-card"><div class="hz-card-head"><h3>◫ ذاكرة �
 }
 const input=hz.tab==='single'?`<label>رمز العملة<input list="hz-recent-single" value="${esc(hz.symbol)}" oninput="hz.symbol=this.value.toUpperCase()" placeholder="BTCUSDT" autocomplete="off"><datalist id="hz-recent-single">${hzRecentOptions()}</datalist><span class="hz-note">تظهر اقتراحات من عمليات البحث السابقة على هذا الجهاز.</span></label>`:`<label>عدد العملات<select onchange="hzSet('limit',this.value==='all'?'all':+this.value)">${[25,50,100,200,400,'all'].map(v=>`<option value="${v}" ${hz.limit===v?'selected':''}>${v==='all'?'كل العملات المتاحة':v+' عملة'}</option>`).join('')}</select></label>`;
 const form=`<div class="hz-card"><div class="hz-card-head"><h3>${hz.tab==='single'?'فحص عملة بالتفصيل':'رادار العملات'}</h3><span class="hz-chip">Binance · بيانات مباشرة عند الفحص</span></div><div class="grid"><label>السوق<select onchange="hzSet('market',this.value)"><option value="futures" ${hz.market==='futures'?'selected':''}>Binance Futures</option><option value="spot" ${hz.market==='spot'?'selected':''}>Binance Spot</option></select></label><label>الفريم<select onchange="hzSet('tf',this.value)">${['1m','3m','5m','15m','30m','1h','2h','4h','6h','12h','1d','1w'].map(v=>`<option ${hz.tf===v?'selected':''}>${v}</option>`).join('')}</select></label>${input}${hz.tab==='scan'?`<label>اتجاه التوقع المطلوب<select onchange="hzSet('directionFilter',this.value)"><option value="both" ${hz.directionFilter==='both'?'selected':''}>الاتجاهان — صاعد وهابط</option><option value="up" ${hz.directionFilter==='up'?'selected':''}>صاعد فقط</option><option value="down" ${hz.directionFilter==='down'?'selected':''}>هابط فقط</option></select></label>`:''}${hz.tab==='scan'?`<label>فلتر حركة العملات<select onchange="hzSet('motion',this.value)">${[['all','الكل — جميع المستويات المؤهلة'],['conservative','محافظ — حركة هادئة'],['balanced','متوازن — حركة منتظمة'],['active','نشط — حركة أقوى']].map(([v,t])=>`<option value="${v}" ${hz.motion===v?'selected':''}>${t}</option>`).join('')}</select></label>`:''}</div><div class="hz-actions"><button class="p" onclick="hzAnalyze(${hz.tab==='single'})" ${hz.busy?'disabled':''}>${hz.busy?'◌ جار الفحص...':'✧ ابدأ الفحص واحفظ التوقع'}</button>${hz.tab==='scan'?`<button class="s" onclick="hz.auto=!hz.auto;render()">${hz.auto?'إيقاف التكرار':'تكرار كل 5 دقائق'}</button>`:''}<button class="s" onclick="hzStop()">إيقاف</button></div><div class="hz-actions"><button class="s" onclick="hzRefreshPrices(true)">↻ تحديث السعر الآن</button><span class="hz-note" id="hz-price-status">الأسعار تتحدث تلقائيًا كل 5 ثوانٍ أثناء فتح الصفحة · التوقع المحفوظ ثابت</span></div>${hz.completedNotice?`<div class="hz-completed">${esc(hz.completedNotice)} <button class="s" onclick="hzSet('tab','journal')">فتح المفكرة</button></div>`:''}<div class="hz-note">${esc(hz.msg)}${hz.scanReport?` · محافظ ${hz.scanReport.levels.conservative||0} · متوازن ${hz.scanReport.levels.balanced||0} · نشط ${hz.scanReport.levels.active||0}`:''} · التكرار ${hz.auto?'مفعّل':'متوقف'} · سجل واحد لكل شمعة وإصدار.</div></div>`;
-const cards=hz.items.slice(0,60).map((x,i)=>{const up=x.dir==='up',neutral=x.dir==='flat';const info=`<div class="hz-stat-grid"><div class="hz-stat"><span>السعر الحالي · مباشر</span><strong data-hz-live-price="${esc(x.s)}">${hzNum(x.currentPrice??x.live.c)}</strong></div><div class="hz-stat"><span>الإغلاق المتوقع</span><strong>${hzNum(x.expected)}</strong></div><div class="hz-stat"><span>افتتاح الشمعة</span><strong>${hzNum(x.live.o)}</strong></div><div class="hz-stat"><span>الوقت المتبقي (تقريبي)</span><strong data-hz-countdown="${x.live.ct}">${Date.now()>=x.live.ct?'انتهت · جار التحقق':hzDuration(x.live.ct-Date.now())}</strong></div></div>`;return `<article class="${i===0?'hz-feature '+(up?'':'dn'):'hz-card'}">${i===0?`<div><div class="hz-sym">${esc(x.s)} · ${esc(x.tf||hz.tf)} · ${hzMotionLabel(x.motion?.level)}</div><div class="hz-sub">${x.awaitingVerification?'انتهت الشمعة · جار التحقق من إغلاقها':'توقع إغلاق الشمعة الحالية مقارنة بالافتتاح'}</div><div class="hz-direction">${hzDirText(x.dir)} · ${x.index}/100</div>${info}${hzRange(x.low,x.high,x.expected,x.currentPrice??x.live.c,undefined,x.s)}<div class="hz-actions"><button class="s" onclick="hzOpenSingleFromScan('${esc(x.s)}','${esc(x.tf||hz.tf)}')">تفاصيل العملة</button></div></div>${hzMeter(x.index)}`:`<div class="hz-card-head"><b class="hz-sym">${esc(x.s)} · ${esc(x.tf||hz.tf)} · ${hzMotionLabel(x.motion?.level)}</b><span class="hz-chip ${neutral?'':' '+(up?'good':'bad')}">${hzDirText(x.dir)} · ${x.index}/100</span></div>${info}${hzRange(x.low,x.high,x.expected,x.currentPrice??x.live.c,undefined,x.s)}<div class="hz-actions"><button class="s" onclick="hzOpenSingleFromScan('${esc(x.s)}','${esc(x.tf||hz.tf)}')">فحص منفصل</button></div>`}<div class="hz-note" ${i===0?'style="grid-column:1/-1"':''}>حجم الشمعة / متوسط 20: ${x.volr.toFixed(2)}× · اتجاه المتوسطات: ${x.trend} · مؤشر القوة منفصل عن موضع السعر داخل النطاق · القراءة غير معايرة إحصائيًا.</div></article>`;}).join('');
+const cards=hz.items.slice(0,60).map((x,i)=>{const up=x.dir==='up',neutral=x.dir==='flat';const info=`<div class="hz-stat-grid"><div class="hz-stat"><span>السعر الحالي · مباشر</span><strong data-hz-live-price="${esc(x.s)}">${hzNum(x.currentPrice??x.live.c)}</strong></div><div class="hz-stat"><span>الإغلاق المتوقع</span><strong>${hzNum(x.expected)}</strong></div><div class="hz-stat"><span>افتتاح الشمعة</span><strong>${hzNum(x.live.o)}</strong></div><div class="hz-stat"><span>الوقت المتبقي (تقريبي)</span><strong data-hz-countdown="${x.live.ct}">${Date.now()>=x.live.ct?'انتهت · جار التحقق':hzDuration(x.live.ct-Date.now())}</strong></div></div>`;return `<article class="${i===0?'hz-feature '+(up?'':'dn'):'hz-card'}">${i===0?`<div><div class="hz-sym">${esc(x.s)} · ${esc(x.tf||hz.tf)} · ${hzMotionLabel(x.motion?.level)}</div><div class="hz-sub">${x.awaitingVerification?'انتهت الشمعة · جار التحقق من إغلاقها':'توقع إغلاق الشمعة الحالية مقارنة بالافتتاح'}</div><div class="hz-direction">${hzDirText(x.dir)} · ${x.index}/100</div>${info}${hzRange(x.low,x.high,x.expected,x.currentPrice??x.live.c,undefined,x.s)}<div class="hz-actions"><button class="s" onclick="hzOpenSingleFromScan('${esc(x.s)}','${esc(x.tf||hz.tf)}')">تفاصيل العملة</button></div></div>${hzMeter(x.index)}`:`<div class="hz-card-head"><b class="hz-sym">${esc(x.s)} · ${esc(x.tf||hz.tf)} · ${hzMotionLabel(x.motion?.level)}</b><span class="hz-chip ${neutral?'':' '+(up?'good':'bad')}">${hzDirText(x.dir)} · ${x.index}/100</span></div>${info}${hzRange(x.low,x.high,x.expected,x.currentPrice??x.live.c,undefined,x.s)}<div class="hz-actions"><button class="s" onclick="hzOpenSingleFromScan('${esc(x.s)}','${esc(x.tf||hz.tf)}')">فحص منفصل</button></div>`}<div class="hz-note" ${i===0?'style="grid-column:1/-1"':''}>حجم التداول الجاري / متوسط 20 شمعة مكتملة: ${x.volr.toFixed(2)}× · ATR14: ${hzNum(x.atr)} · شموع التاريخ: ${x.historyCount||'—'} · اتجاه المتوسطات: ${x.trend} · مؤشر القوة منفصل عن موضع السعر داخل النطاق · النطاقات تقريبية وغير معايرة إحصائيًا بعد.</div></article>`;}).join('');
 return tabs+form+(hz.tab==='single'&&hz.items.length?hzPaperStudio(hz.items.find(x=>x.s===hz.symbol)||hz.items[0]):'')+(hz.items.length?`<div class="hz-card-head"><h3>الفحوص النشطة فقط</h3><span class="hz-chip">${hz.items.length} مؤهلة · عرض أفضل ${Math.min(60,hz.items.length)}</span></div>`+cards:`<div class="hz-empty">${hz.completedNotice?'اكتملت الفحوص السابقة وحُفظت نتائجها في المفكرة.':'ابدأ الفحص لعرض عداد الاتجاه ونطاق الإغلاق المتوقع لكل عملة.'}</div>`);
 }
 
